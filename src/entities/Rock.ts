@@ -1,4 +1,4 @@
-import { CELL, FIELD_H, MARGIN } from '../core/constants';
+import { CELL, FIELD_H, MARGIN, SUB } from '../core/constants';
 import type { GameCtx } from '../core/types';
 import type { Enemy } from './Enemy';
 import { Entity } from './Entity';
@@ -73,7 +73,7 @@ export class Rock extends Entity {
     let row = py;
     if (off >= CELL - MARGIN) row = py - off + CELL - MARGIN - 1;
     else if (off < MARGIN) row = py - off + MARGIN;
-    return ctx.dirt.openAcross(this.x, row) >= 5;
+    return ctx.dirt.openAcross(this.x, row) >= (CELL / SUB) * 0.6;
   }
 
   private playerUnder(ctx: GameCtx): boolean {

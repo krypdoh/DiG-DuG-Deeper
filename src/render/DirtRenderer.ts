@@ -3,7 +3,8 @@ import { CELL, COLS, DIRT_TOP_ROW, ROWS, SUB } from '../core/constants';
 import { DirtGrid, SH, SW } from '../world/DirtGrid';
 import { shade, unitBox } from './VoxelModel';
 
-const LAYERS = 2;
+/** One full-depth voxel per block keeps the instance count down at 1px resolution. */
+const LAYERS = 1;
 const VOX = SUB / CELL;
 /** Slab thickness in world units, split across LAYERS. */
 const DEPTH = 0.75;

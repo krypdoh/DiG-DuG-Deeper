@@ -3,9 +3,9 @@ export const ROWS = 18;
 /** Logical pixels per grid cell (like the 16px arcade tiles). */
 export const CELL = 16;
 /** Sub-cell carving resolution in logical pixels. */
-export const SUB = 2;
+export const SUB = 1;
 /** Dirt left on each side of a dug 16px box, so parallel tunnels keep a thin wall between them. */
-export const MARGIN = 2;
+export const MARGIN = 1;
 export const FIELD_W = COLS * CELL;
 export const FIELD_H = ROWS * CELL;
 /** Rows 0-1 are sky; row 1 is the walkable surface. Dirt starts at row 2. */

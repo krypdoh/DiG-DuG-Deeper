@@ -5,7 +5,7 @@ export const SH = (ROWS * CELL) / SUB;
 const SKY_SUB_ROWS = (DIRT_TOP_ROW * CELL) / SUB;
 
 /**
- * The diggable field at sub-cell resolution (2px blocks). The sky rows are
+ * The diggable field at sub-cell resolution (SUB px blocks). The sky rows are
  * always open. A 16x16 box only digs/needs its inner area (MARGIN in from each
  * edge), so tunnels in neighbouring lanes stay separated by a thin dirt strip.
  * Renderers read `dirty` to know which blocks changed.
