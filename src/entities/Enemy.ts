@@ -42,6 +42,10 @@ export class Enemy extends Entity {
   protected ghostTravel = 0;
   private gtx = 0;
   private gty = 0;
+  /** The hero's cell (px) and the tunnel cells connected to it, refreshed on retarget. */
+  private hx = 0;
+  private hy = 0;
+  private heroNet = new Set<number>();
   /** Ghost box currently overlaps dirt. */
   private inDirt = false;
   /** Ghost's center has been inside dirt at least once. */
@@ -335,20 +339,49 @@ export class Enemy extends Entity {
    */
   private leadsOn(ctx: GameCtx, c: number, r: number): boolean {
     if (this.fleeing) return r <= 1 || this.explore(ctx, c, r, (_, rr) => rr).best < r;
-    const gx = this.gtx;
-    const gy = this.gty;
-    const dist = (cc: number, rr: number): number => Math.hypot(cc * CELL - gx, rr * CELL - gy);
+    if (this.heroNet.has(r * COLS + c)) return true;
+    const hx = this.hx;
+    const hy = this.hy;
+    const dist = (cc: number, rr: number): number => Math.hypot(cc * CELL - hx, rr * CELL - hy);
     const { best } = this.explore(ctx, c, r, dist);
     return best === 0 || best <= dist(c, r) - CELL * 1.5;
   }
 
-  /** Aim at the hero's tunnel (his current cell), or straight up when fleeing. */
+  /**
+   * Fleeing: straight up. Chasing: the hero's tunnel network, entering it at
+   * whichever cell is quickest to reach and still heads toward him, so the
+   * ghost drops back into a fightable tunnel instead of drifting through dirt.
+   */
   private retarget(ctx: GameCtx): void {
     if (this.fleeing) {
       this.gtx = Math.round(this.x / CELL) * CELL;
       this.gty = CELL;
       return;
     }
+    const [hx, hy] = this.heroCell(ctx);
+    this.hx = hx;
+    this.hy = hy;
+    this.heroNet = this.explore(ctx, hx / CELL, hy / CELL, () => 0).seen;
+    let tx = hx;
+    let ty = hy;
+    let bestScore = Math.hypot(hx - this.x, hy - this.y);
+    for (const k of this.heroNet) {
+      if (this.origin.has(k)) continue;
+      const x = (k % COLS) * CELL;
+      const y = Math.floor(k / COLS) * CELL;
+      const score = Math.hypot(x - this.x, y - this.y) + 0.5 * Math.hypot(x - hx, y - hy);
+      if (score < bestScore) {
+        bestScore = score;
+        tx = x;
+        ty = y;
+      }
+    }
+    this.gtx = tx;
+    this.gty = ty;
+  }
+
+  /** The hero's cell, or the nearest open cell to him if he's mid-lane. */
+  private heroCell(ctx: GameCtx): [number, number] {
     const p = ctx.player;
     let tx = Math.round(p.x / CELL) * CELL;
     let ty = Math.round(p.y / CELL) * CELL;
@@ -369,8 +402,7 @@ export class Enemy extends Entity {
         }
       }
     }
-    this.gtx = tx;
-    this.gty = ty;
+    return [tx, ty];
   }
 
   private openCell(ctx: GameCtx, x: number, y: number): boolean {
@@ -424,7 +456,7 @@ export class Enemy extends Entity {
   private ghostMove(ctx: GameCtx): void {
     this.ghostTravel++;
     if (this.ghostTravel % 20 === 0) this.retarget(ctx);
-    const s = this.speed(ctx) * (this.fleeing ? 0.85 : 0.65);
+    const s = this.speed(ctx) * (this.fleeing ? 0.85 : 0.8);
     const dx = this.gtx - this.x;
     const dy = this.gty - this.y;
     const d = Math.hypot(dx, dy);

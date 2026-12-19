@@ -9,6 +9,13 @@ const VOX = SUB / CELL;
 /** Slab thickness in world units, split across LAYERS. */
 const DEPTH = 0.75;
 const ZVOX = DEPTH / LAYERS;
+/**
+ * Dirt strips this thin (in blocks) between open space above and below are
+ * drawn as a shallow front plate: the tilted camera would otherwise show their
+ * lit top face and make horizontal strips look far thicker than vertical ones.
+ */
+const STRIP_MAX = 3;
+const STRIP_DEPTH = 0.1;
 /** Sub-blocks per 4px, so stratum waves keep their pixel size at any SUB. */
 const K = 4 / SUB;
 const TOP_SY = (DIRT_TOP_ROW * CELL) / SUB;
@@ -130,17 +137,35 @@ export class DirtRenderer {
     return ((sy - TOP_SY) * SW + sx) * LAYERS + l;
   }
 
+  private isOpen(sx: number, sy: number): boolean {
+    if (sy < 0) return true;
+    if (sy >= SH) return false;
+    return this.dirt.open[sy * SW + sx] === 1;
+  }
+
+  /** Is this dirt block part of a thin horizontal strip (open space directly above and below)? */
+  private inStrip(sx: number, sy: number): boolean {
+    let up = 0;
+    while (up < STRIP_MAX && !this.isOpen(sx, sy - up - 1)) up++;
+    if (up >= STRIP_MAX) return false;
+    let down = 0;
+    while (up + down + 1 <= STRIP_MAX && !this.isOpen(sx, sy + down + 1)) down++;
+    return up + down + 1 <= STRIP_MAX && this.isOpen(sx, sy + down + 1);
+  }
+
   private updateBlock(sx: number, sy: number): void {
     const open = this.dirt.open[sy * SW + sx] === 1;
+    const strip = !open && this.inStrip(sx, sy);
     for (let l = 0; l < LAYERS; l++) {
       const i = this.index(sx, sy, l);
       if (open) this.mesh.setMatrixAt(i, this.zero);
       else {
-        this.m.makeScale(VOX, VOX, ZVOX);
+        const zs = strip ? STRIP_DEPTH / LAYERS : ZVOX;
+        this.m.makeScale(VOX, VOX, zs);
         this.m.setPosition(
           (sx * SUB + SUB / 2) / CELL - COLS / 2,
           ROWS / 2 - (sy * SUB + SUB / 2) / CELL,
-          (l - (LAYERS - 1) / 2) * ZVOX,
+          DEPTH / 2 - (LAYERS - l - 0.5) * zs,
         );
         this.mesh.setMatrixAt(i, this.m);
       }
@@ -161,9 +186,12 @@ export class DirtRenderer {
     }
     if (!this.dirt.dirty.length) return;
     for (const i of this.dirt.dirty) {
-      const sy = Math.floor(i / SW);
-      if (sy < TOP_SY) continue;
-      this.updateBlock(i % SW, sy);
+      const sx = i % SW;
+      const sy0 = Math.floor(i / SW);
+      // Carving can turn neighbouring blocks in this column into a thin strip.
+      for (let sy = Math.max(TOP_SY, sy0 - STRIP_MAX); sy <= Math.min(SH - 1, sy0 + STRIP_MAX); sy++) {
+        this.updateBlock(sx, sy);
+      }
     }
     this.dirt.dirty.length = 0;
     this.mesh.instanceMatrix.needsUpdate = true;

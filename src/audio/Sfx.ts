@@ -121,8 +121,12 @@ export class Sfx {
   // --- effects --------------------------------------------------------------
 
   private pump(out: AudioNode, t: number): void {
-    this.noise(out, 'bandpass', 500, 3200, t, 0.14, 5.0, 2.5);
-    this.tone(out, 'sawtooth', 220, 700, t, 0.09, 0.5);
+    // Bright air blast + snappy click, a rising zap with a fifth riding on top, and a little kick.
+    this.noise(out, 'bandpass', 700, 4800, t, 0.12, 5.5, 2.2);
+    this.noise(out, 'highpass', 3000, 6000, t, 0.03, 2.0, 0.7);
+    this.tone(out, 'square', 330, 1320, t, 0.1, 0.3);
+    this.tone(out, 'sawtooth', 495, 1980, t + 0.012, 0.09, 0.22);
+    this.tone(out, 'sine', 160, 70, t, 0.07, 0.5);
   }
 
   private inflate(out: AudioNode, t: number): void {
