@@ -1,0 +1,345 @@
+import { CELL, COLS, DX, DY, ROWS, isHoriz, opposite, type Dir, LEFT, RIGHT } from '../core/constants';
+import { rand } from '../core/rng';
+import type { GameCtx } from '../core/types';
+import type { EnemyKind } from '../world/Level';
+import { Entity } from './Entity';
+import type { Rock } from './Rock';
+
+export type EnemyState =
+  | 'roam'
+  | 'ghost'
+  | 'flee'
+  | 'inflated'
+  | 'crushed'
+  | 'charge'
+  | 'fire'
+  | 'dead'
+  | 'escaped';
+
+const DEFLATE_TICKS = 48;
+const POP_DELAY = 10;
+
+/**
+ * Shared enemy brain: tunnel-following with a chase bias, ghost mode through
+ * dirt, inflation stages 1-4 that slowly deflate, and the last-enemy escape.
+ */
+export class Enemy extends Entity {
+  readonly kind: EnemyKind;
+  state: EnemyState = 'roam';
+  dir: Dir;
+  facingRight = true;
+  stage = 0;
+  animT = Math.floor(Math.random() * 60);
+  /** Set when hit while the harpoon pointed horizontally (Fygar bonus). */
+  pumpedHoriz = false;
+  crushedBy: Rock | null = null;
+  /** True while a fleeing enemy is passing through dirt. */
+  phasing = false;
+  readonly spawnX: number;
+  readonly spawnY: number;
+  readonly spawnDir: Dir;
+
+  protected acc = 0;
+  protected ghostT = 0;
+  protected ghostTravel = 0;
+  private gtx = 0;
+  private gty = 0;
+  private deflateT = 0;
+  private popT = 0;
+  private isHooked = false;
+  private fleeing = false;
+  private resume: EnemyState = 'roam';
+
+  constructor(kind: EnemyKind, x: number, y: number, dir: Dir) {
+    super(x, y);
+    this.kind = kind;
+    this.dir = dir;
+    this.spawnX = x;
+    this.spawnY = y;
+    this.spawnDir = dir;
+    this.facingRight = dir !== LEFT;
+  }
+
+  resetToSpawn(round: number): void {
+    this.teleport(this.spawnX, this.spawnY);
+    this.state = this.fleeing ? 'flee' : 'roam';
+    this.dir = this.spawnDir;
+    this.stage = 0;
+    this.isHooked = false;
+    this.crushedBy = null;
+    this.phasing = false;
+    this.resetGhostTimer(round, true);
+  }
+
+  resetGhostTimer(round: number, initial = false): void {
+    const base = initial ? rand(300, 560) : rand(360, 720);
+    this.ghostT = Math.max(150, base - round * 25);
+  }
+
+  get active(): boolean {
+    return this.state !== 'dead' && this.state !== 'escaped';
+  }
+  /** Can a harpoon hook it right now? */
+  get hookable(): boolean {
+    switch (this.state) {
+      case 'roam':
+      case 'charge':
+      case 'fire':
+        return true;
+      case 'inflated':
+        return this.stage < 4;
+      case 'flee':
+        return !this.phasing;
+      default:
+        return false;
+    }
+  }
+  /** Touching it kills the hero. */
+  get dangerous(): boolean {
+    return this.state === 'roam' || this.state === 'charge' || this.state === 'fire' || (this.state === 'flee' && !this.phasing);
+  }
+  get ghostVisual(): boolean {
+    return this.state === 'ghost' || (this.state === 'flee' && this.phasing);
+  }
+
+  speed(ctx: GameCtx): number {
+    let s = Math.min(0.62 + ctx.round * 0.05, 1.08);
+    if (ctx.activeEnemyCount() <= 2) s *= 1.15;
+    if (this.fleeing) s *= 1.3;
+    return s;
+  }
+
+  hook(ctx: GameCtx, horiz: boolean): void {
+    this.isHooked = true;
+    this.inflate(ctx, horiz);
+  }
+  unhook(): void {
+    this.isHooked = false;
+  }
+
+  inflate(ctx: GameCtx, horiz: boolean): void {
+    if (this.state === 'dead' || this.state === 'crushed' || this.state === 'escaped') return;
+    if (this.state !== 'inflated') {
+      this.resume = this.fleeing ? 'flee' : 'roam';
+      this.onInterrupted();
+      this.state = 'inflated';
+    }
+    if (this.stage >= 4) return;
+    this.stage++;
+    this.pumpedHoriz = horiz;
+    this.deflateT = 0;
+    if (this.stage >= 4) {
+      this.popT = POP_DELAY;
+      ctx.fx.shake(0.08);
+    }
+  }
+
+  /** Hook for subclasses (Fygar cancels fire). */
+  protected onInterrupted(): void {}
+
+  crush(rock: Rock): void {
+    this.state = 'crushed';
+    this.crushedBy = rock;
+    this.isHooked = false;
+  }
+
+  startFlee(): void {
+    if (this.fleeing) return;
+    this.fleeing = true;
+    if (this.state === 'roam' || this.state === 'ghost' || this.state === 'charge' || this.state === 'fire') {
+      this.onInterrupted();
+      this.state = 'flee';
+    } else if (this.state === 'inflated') this.resume = 'flee';
+  }
+
+  update(ctx: GameCtx): void {
+    this.savePrev();
+    this.animT++;
+    switch (this.state) {
+      case 'roam':
+        this.ghostT--;
+        if (this.ghostT <= 0 && this.x % CELL === 0 && this.y % CELL === 0) {
+          this.becomeGhost(ctx);
+          break;
+        }
+        this.roam(ctx);
+        this.roamExtra(ctx);
+        break;
+      case 'ghost':
+        this.ghostMove(ctx);
+        break;
+      case 'flee':
+        this.flee(ctx);
+        break;
+      case 'inflated':
+        if (this.stage >= 4) {
+          if (--this.popT <= 0) {
+            this.state = 'dead';
+            ctx.enemyPopped(this, this.pumpedHoriz);
+          }
+          break;
+        }
+        this.deflateT++;
+        if (this.deflateT >= (this.isHooked ? DEFLATE_TICKS + 12 : DEFLATE_TICKS)) {
+          this.deflateT = 0;
+          this.stage--;
+          if (this.stage <= 0) {
+            this.stage = 0;
+            this.isHooked = false;
+            this.state = this.resume;
+          }
+        }
+        break;
+      case 'crushed':
+        if (this.crushedBy) {
+          this.x = this.crushedBy.x;
+          this.y = this.crushedBy.y + 9;
+        }
+        break;
+      case 'charge':
+      case 'fire':
+        this.roamExtra(ctx);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Per-tick extra behaviour while roaming (Fygar fire). */
+  protected roamExtra(_ctx: GameCtx): void {}
+
+  canMove(ctx: GameCtx, d: Dir): boolean {
+    const nx = this.x + DX[d];
+    const ny = this.y + DY[d];
+    return ctx.dirt.passable(nx, ny) && !ctx.rockBlocks(nx, ny);
+  }
+
+  protected roam(ctx: GameCtx): void {
+    this.acc += this.speed(ctx);
+    while (this.acc >= 1) {
+      this.acc -= 1;
+      const aligned = this.x % CELL === 0 && this.y % CELL === 0;
+      if (aligned) this.chooseDir(ctx);
+      if (this.canMove(ctx, this.dir)) this.stepDir(this.dir);
+      else if (!aligned) {
+        this.dir = opposite(this.dir);
+        if (this.canMove(ctx, this.dir)) this.stepDir(this.dir);
+      }
+    }
+  }
+
+  private stepDir(d: Dir): void {
+    this.x += DX[d];
+    this.y += DY[d];
+    if (isHoriz(d)) this.facingRight = d === RIGHT;
+  }
+
+  private chooseDir(ctx: GameCtx): void {
+    const opts: Dir[] = [];
+    for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) if (this.canMove(ctx, d)) opts.push(d);
+    if (!opts.length) return;
+    const fwd = opts.filter((d) => d !== opposite(this.dir));
+    const pool = fwd.length ? fwd : opts;
+    const p = ctx.player;
+    const chase = Math.min(0.45 + ctx.round * 0.06, 0.85);
+    if (p.state === 'alive' && Math.random() < chase) {
+      let best = pool[0];
+      let bestD = Infinity;
+      for (const d of pool) {
+        const dx = this.x + DX[d] * CELL - p.x;
+        const dy = this.y + DY[d] * CELL - p.y;
+        const dist = dx * dx + dy * dy;
+        if (dist < bestD) {
+          bestD = dist;
+          best = d;
+        }
+      }
+      this.dir = best;
+    } else {
+      this.dir = pool[Math.floor(Math.random() * pool.length)];
+    }
+  }
+
+  private becomeGhost(ctx: GameCtx): void {
+    this.state = 'ghost';
+    this.ghostTravel = 0;
+    this.retarget(ctx);
+  }
+
+  /** Pick the open cell nearest the hero (but not on top of him) to rematerialize in. */
+  private retarget(ctx: GameCtx): void {
+    const p = ctx.player;
+    const pc = Math.round(p.x / CELL);
+    const pr = Math.round(p.y / CELL);
+    let best: [number, number] | null = null;
+    let bestD = Infinity;
+    for (let r = Math.max(1, pr - 4); r <= Math.min(ROWS - 1, pr + 4); r++) {
+      for (let c = Math.max(0, pc - 4); c <= Math.min(COLS - 1, pc + 4); c++) {
+        const x = c * CELL;
+        const y = r * CELL;
+        if (!ctx.dirt.passable(x, y) || ctx.rockBlocks(x, y)) continue;
+        const d = Math.hypot(x - p.x, y - p.y);
+        if (d < 28) continue;
+        const own = Math.hypot(x - this.x, y - this.y) < 8;
+        if (own && this.ghostTravel < 30) continue;
+        if (d < bestD) {
+          bestD = d;
+          best = [x, y];
+        }
+      }
+    }
+    if (best) {
+      this.gtx = best[0];
+      this.gty = best[1];
+    } else {
+      this.gtx = Math.round(p.x / CELL) * CELL;
+      this.gty = Math.round(p.y / CELL) * CELL;
+    }
+  }
+
+  private ghostMove(ctx: GameCtx): void {
+    this.ghostTravel++;
+    if (this.ghostTravel % 30 === 0) this.retarget(ctx);
+    const s = this.speed(ctx) * 0.75;
+    const dx = this.gtx - this.x;
+    const dy = this.gty - this.y;
+    const d = Math.hypot(dx, dy);
+    if (dx !== 0) this.facingRight = dx > 0;
+    if (d <= s) {
+      this.x = this.gtx;
+      this.y = this.gty;
+      if (ctx.dirt.passable(this.x, this.y) && !ctx.rockBlocks(this.x, this.y)) {
+        this.state = this.fleeing ? 'flee' : 'roam';
+        this.acc = 0;
+        this.resetGhostTimer(ctx.round);
+        this.chooseDir(ctx);
+      } else this.retarget(ctx);
+      return;
+    }
+    this.x += (dx / d) * s;
+    this.y += (dy / d) * s;
+  }
+
+  /** Last enemy standing: head up to the surface, then run off the left edge. */
+  private flee(ctx: GameCtx): void {
+    const s = this.speed(ctx);
+    if (this.y > CELL) {
+      const tx = Math.round(this.x / CELL) * CELL;
+      if (Math.abs(tx - this.x) > 0.01) {
+        const step = Math.sign(tx - this.x) * Math.min(s, Math.abs(tx - this.x));
+        this.x += step;
+        this.facingRight = step > 0;
+      } else {
+        this.x = tx;
+        this.y = Math.max(CELL, this.y - s);
+      }
+    } else {
+      this.y = CELL;
+      this.x -= s;
+      this.facingRight = false;
+      if (this.x <= -CELL) this.state = 'escaped';
+    }
+    const bx = Math.max(0, this.x);
+    this.phasing = !ctx.dirt.passable(Math.round(bx), Math.round(this.y)) && this.y > CELL;
+  }
+}

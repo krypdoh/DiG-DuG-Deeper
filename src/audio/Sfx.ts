@@ -1,0 +1,227 @@
+import { mtof, type AudioEngine } from './AudioEngine';
+import { playGuitar } from './Guitar';
+import { kick } from './Drums';
+import type { SfxName } from './index';
+
+export class Sfx {
+  private eng: AudioEngine;
+  private inflateStep = 0;
+  private lastInflate = -10;
+  private lastDig = -10;
+
+  constructor(eng: AudioEngine) {
+    this.eng = eng;
+  }
+
+  play(name: SfxName): void {
+    const ctx = this.eng.ctx;
+    const out = this.eng.sfxBus;
+    if (!ctx || !out) return;
+    const t = ctx.currentTime + 0.005;
+    switch (name) {
+      case 'pump': return this.pump(out, t);
+      case 'inflate': return this.inflate(out, t);
+      case 'pop': return this.pop(out, t);
+      case 'rockWobble': return this.rockWobble(out, t);
+      case 'rockFall': return this.rockFall(out, t);
+      case 'rockCrush': return this.rockCrush(out, t);
+      case 'fire': return this.fire(out, t);
+      case 'death': return this.death(out, t);
+      case 'bonus': return this.bonus(out, t);
+      case 'powerup': return this.powerup(out, t);
+      case 'extraLife': return this.extraLife(out, t);
+      case 'dig': return this.dig(out, t);
+    }
+  }
+
+  // --- building blocks ------------------------------------------------------
+
+  private tone(
+    dest: AudioNode, type: OscillatorType, f0: number, f1: number,
+    t: number, dur: number, gain: number, attack = 0.003,
+  ): void {
+    const ctx = this.eng.ctx;
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g).connect(dest);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
+
+  private noise(
+    dest: AudioNode, type: BiquadFilterType, f0: number, f1: number,
+    t: number, dur: number, gain: number, q = 1, attack = 0.003,
+  ): void {
+    const ctx = this.eng.ctx;
+    const src = this.eng.noiseSource(t, dur + 0.02);
+    if (!ctx || !src) return;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(dest);
+  }
+
+  // --- effects --------------------------------------------------------------
+
+  private pump(out: AudioNode, t: number): void {
+    this.noise(out, 'bandpass', 500, 3200, t, 0.14, 0.5, 2.5);
+    this.tone(out, 'square', 220, 700, t, 0.09, 0.08);
+  }
+
+  private inflate(out: AudioNode, t: number): void {
+    // Each successive pump within a second climbs higher.
+    this.inflateStep = t - this.lastInflate < 1.0 ? Math.min(this.inflateStep + 1, 10) : 0;
+    this.lastInflate = t;
+    const f = 240 * Math.pow(2, (this.inflateStep * 3) / 12);
+    this.tone(out, 'square', f, f * 1.6, t, 0.11, 0.13);
+    this.tone(out, 'triangle', f * 2, f * 3.2, t, 0.1, 0.1);
+  }
+
+  private pop(out: AudioNode, t: number): void {
+    this.inflateStep = 0;
+    this.noise(out, 'lowpass', 7000, 300, t, 0.3, 0.8, 0.8, 0.001);
+    this.tone(out, 'sine', 320, 40, t, 0.22, 0.7, 0.001);
+    this.tone(out, 'square', 1200, 600, t, 0.04, 0.12, 0.001);
+  }
+
+  private rockWobble(out: AudioNode, t: number): void {
+    const ctx = this.eng.ctx;
+    if (!ctx) return;
+    const dur = 0.5;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = 70;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 14;
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 0.25;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.25, t);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    lfo.connect(lfoDepth).connect(g.gain);
+    osc.connect(g).connect(out);
+    osc.start(t);
+    lfo.start(t);
+    osc.stop(t + dur);
+    lfo.stop(t + dur);
+    this.noise(out, 'lowpass', 350, 250, t, dur, 0.15, 1, 0.05);
+  }
+
+  private rockFall(out: AudioNode, t: number): void {
+    this.tone(out, 'square', 700, 90, t, 0.7, 0.1, 0.01);
+    this.tone(out, 'triangle', 350, 45, t, 0.7, 0.2, 0.01);
+  }
+
+  private rockCrush(out: AudioNode, t: number): void {
+    this.noise(out, 'lowpass', 1400, 150, t, 0.5, 0.9, 0.7, 0.002);
+    kick(this.eng, out, t, 1.0);
+    this.tone(out, 'sawtooth', 90, 30, t, 0.35, 0.25, 0.002);
+  }
+
+  private fire(out: AudioNode, t: number): void {
+    const ctx = this.eng.ctx;
+    const dur = 0.8;
+    const src = this.eng.noiseSource(t, dur + 0.02);
+    if (!ctx || !src) return;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 900;
+    lp.Q.value = 3;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 9;
+    const depth = ctx.createGain();
+    depth.gain.value = 450;
+    lfo.connect(depth).connect(lp.frequency);
+    const shaper = ctx.createWaveShaper();
+    const c = new Float32Array(1024);
+    for (let i = 0; i < c.length; i++) c[i] = Math.tanh(4 * ((i / (c.length - 1)) * 2 - 1));
+    shaper.curve = c;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.35, t + 0.06);
+    g.gain.setValueAtTime(0.35, t + dur * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(lp).connect(shaper).connect(g).connect(out);
+    lfo.start(t);
+    lfo.stop(t + dur);
+  }
+
+  private death(out: AudioNode, t: number): void {
+    // Chromatic sad slide down on lead guitar, ending in a drooping bend.
+    const notes = [76, 75, 74, 73];
+    notes.forEach((m, i) => playGuitar(this.eng, out, t + i * 0.16, [m], 0.14, { gain: 0.32, drive: 10 }));
+    const tEnd = t + notes.length * 0.16;
+    playGuitar(this.eng, out, tEnd, [72], 0.9, { gain: 0.34, drive: 10, vibrato: true, bend: -2 });
+    playGuitar(this.eng, out, tEnd, [36, 43, 48], 0.9, { gain: 0.2 });
+  }
+
+  private bonus(out: AudioNode, t: number): void {
+    [72, 76, 79, 84, 88, 91].forEach((m, i) => {
+      const f = mtof(m);
+      this.tone(out, 'square', f, f, t + i * 0.05, 0.09, 0.09);
+      this.tone(out, 'triangle', f * 2, f * 2, t + i * 0.05, 0.08, 0.07);
+    });
+  }
+
+  private powerup(out: AudioNode, t: number): void {
+    const ctx = this.eng.ctx;
+    const slide = 0.35;
+    const src = this.eng.noiseSource(t, slide + 0.02);
+    if (ctx && src) {
+      // Pick scraped down the wound strings.
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 5;
+      bp.frequency.setValueAtTime(2800, t);
+      bp.frequency.exponentialRampToValueAtTime(250, t + slide);
+      const shaper = ctx.createWaveShaper();
+      const c = new Float32Array(1024);
+      for (let i = 0; i < c.length; i++) c[i] = Math.tanh(6 * ((i / (c.length - 1)) * 2 - 1));
+      shaper.curve = c;
+      shaper.oversample = '4x';
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 4500;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.05, t + slide);
+      src.connect(bp).connect(shaper).connect(lp).connect(g).connect(out);
+    }
+    const hit = t + slide - 0.02;
+    playGuitar(this.eng, out, hit, [40, 47, 52], 1.1, { gain: 0.32, drive: 12 });
+    playGuitar(this.eng, out, hit + 0.05, [76], 1.0, { gain: 0.2, vibrato: true });
+    kick(this.eng, out, hit, 0.8);
+  }
+
+  private extraLife(out: AudioNode, t: number): void {
+    [60, 64, 67, 72, 76, 79, 84].forEach((m, i) => {
+      const f = mtof(m);
+      this.tone(out, 'square', f, f, t + i * 0.06, 0.1, 0.09);
+    });
+    const tl = t + 7 * 0.06;
+    playGuitar(this.eng, out, tl, [79], 0.12, { gain: 0.28 });
+    playGuitar(this.eng, out, tl + 0.13, [84], 0.6, { gain: 0.3, vibrato: true });
+    playGuitar(this.eng, out, tl + 0.13, [48, 55, 60], 0.6, { gain: 0.18 });
+  }
+
+  private dig(out: AudioNode, t: number): void {
+    if (t - this.lastDig < 0.09) return;
+    this.lastDig = t;
+    const f = 2500 + Math.random() * 2000;
+    this.noise(out, 'bandpass', f, f, t, 0.02, 0.06, 3, 0.001);
+  }
+}

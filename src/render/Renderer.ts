@@ -1,0 +1,332 @@
+import * as THREE from 'three';
+import { COLS, DIRT_TOP_ROW, ROWS, toWorldX, toWorldY } from '../core/constants';
+import type { Effects, GameMode } from '../core/types';
+import type { Enemy } from '../entities/Enemy';
+import type { Pickup } from '../entities/Bonus';
+import type { Player } from '../entities/Player';
+import type { Rock } from '../entities/Rock';
+import type { DirtGrid } from '../world/DirtGrid';
+import { DirtRenderer } from './DirtRenderer';
+import { Particles } from './Particles';
+import { Popups, textVoxels } from './VoxelText';
+import { lambert, spriteMesh, unitBox, voxelMesh } from './VoxelModel';
+import { FLOWER_BIG, FLOWER_SMALL } from './models/sprites';
+import { EnemyView, HeroView, PickupView, PumpView, RockView, type View } from './Views';
+
+export interface SceneState {
+  readonly mode: GameMode;
+  readonly round: number;
+  readonly tick: number;
+  readonly overdrive: number;
+  readonly dirt: DirtGrid;
+  readonly player: Player;
+  readonly enemies: readonly Enemy[];
+  readonly rocks: readonly Rock[];
+  readonly pickups: readonly Pickup[];
+}
+
+const TILT = THREE.MathUtils.degToRad(17);
+const FOV = 18;
+
+/** Three.js scene: tilted side-view camera over a voxel dirt wall, plus all entity views and effects. */
+export class Renderer implements Effects {
+  readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
+  private readonly target = new THREE.Vector3(0, -0.1, 0);
+  private camDist = 40;
+  private readonly dirtView: DirtRenderer;
+  private readonly particles = new Particles();
+  private readonly popups = new Popups();
+  private readonly hero = new HeroView();
+  private readonly pump = new PumpView();
+  private readonly enemyViews = new Map<Enemy, EnemyView>();
+  private readonly rockViews = new Map<Rock, RockView>();
+  private readonly pickupViews = new Map<Pickup, PickupView>();
+  private readonly flowers = new THREE.Group();
+  private readonly logo = new THREE.Group();
+  private readonly stars: THREE.InstancedMesh;
+  private readonly starData: { x: number; y: number; z: number; s: number; p: number }[] = [];
+  private titleDim: THREE.Mesh | null = null;
+  private pixelRatio = 1;
+  private lastFrameAt = 0;
+  private slowFrames = 0;
+  private sampledFrames = 0;
+  private flowerRound = -1;
+  private shakeAmt = 0;
+  private frame = 0;
+
+  constructor(canvas: HTMLCanvasElement, dirt: DirtGrid) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.pixelRatio = Math.min(window.devicePixelRatio, 1.5);
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.scene.background = new THREE.Color(0x05060f);
+
+    const hemi = new THREE.HemisphereLight(0xb8c8ff, 0x3a2010, 1.25);
+    this.scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xfff0dc, 2.4);
+    sun.position.set(-6, 12, 14);
+    sun.target.position.set(0, -1, 0);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -12;
+    sc.right = 12;
+    sc.top = 13;
+    sc.bottom = -13;
+    sc.near = 1;
+    sc.far = 50;
+    sun.shadow.bias = -0.0008;
+    sun.shadow.normalBias = 0.02;
+    this.scene.add(sun, sun.target);
+    const rim = new THREE.DirectionalLight(0x6a7aff, 0.6);
+    rim.position.set(8, 4, -6);
+    this.scene.add(rim);
+
+    this.dirtView = new DirtRenderer(dirt);
+    this.scene.add(this.dirtView.group);
+    this.scene.add(this.particles.mesh, this.popups.group, this.hero.root, this.pump.root, this.flowers, this.logo);
+
+    this.stars = this.buildSky();
+    this.buildLogo();
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  private buildSky(): THREE.InstancedMesh {
+    const c = document.createElement('canvas');
+    c.width = 4;
+    c.height = 256;
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#04050f');
+    grad.addColorStop(0.45, '#10163a');
+    grad.addColorStop(0.62, '#2a1d52');
+    grad.addColorStop(0.7, '#0a0710');
+    grad.addColorStop(1, '#05040a');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 4, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sky = new THREE.Mesh(new THREE.PlaneGeometry(120, 80), new THREE.MeshBasicMaterial({ map: tex, depthWrite: false }));
+    sky.position.set(0, 4, -14);
+    this.scene.add(sky);
+
+    const n = 90;
+    const stars = new THREE.InstancedMesh(unitBox, new THREE.MeshBasicMaterial({ color: 0xffffff }), n);
+    const col = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const d = {
+        x: (Math.random() - 0.5) * 46,
+        y: 6 + Math.random() * 7,
+        z: -6 - Math.random() * 5,
+        s: 0.05 + Math.random() * 0.09,
+        p: Math.random() * 10,
+      };
+      this.starData.push(d);
+      stars.setColorAt(i, col.setHex([0xffffff, 0xbfd4ff, 0xfff0b0, 0xffc0e8][i % 4]));
+    }
+    stars.frustumCulled = false;
+    this.scene.add(stars);
+
+    const moon = spriteMesh(
+      {
+        palette: { M: 0xfff3c4, S: 0xd8caa0 },
+        rows: ['..MMMM..', '.MMMS...', 'MMMS....', 'MMS.....', 'MMS.....', 'MMMS....', '.MMMS...', '..MMMM..'],
+      },
+      0.17,
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      3,
+    );
+    moon.castShadow = false;
+    moon.position.set(-10.5, 8.6, -6);
+    this.scene.add(moon);
+    return stars;
+  }
+
+  private buildLogo(): void {
+    const grad = [0xfff27a, 0xffd23a, 0xffb020, 0xff8a1a, 0xf05a1a, 0xd83a1a, 0xb02414];
+    const make = (text: string, y: number, size: number): void => {
+      const mesh = voxelMesh(textVoxels(text, 3, (row) => grad[row]), size, lambert(0x3a1800));
+      mesh.castShadow = false;
+      mesh.position.set(0, y, 2.2);
+      this.logo.add(mesh);
+    };
+    make('DiG-DuG', 4.6, 0.2);
+    make('DeePeR', 2.6, 0.24);
+    const dim = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 50),
+      new THREE.MeshBasicMaterial({ color: 0x05060f, transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    dim.position.set(0, 0, 1.2);
+    this.titleDim = dim;
+    this.scene.add(dim);
+  }
+
+  resize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    const t = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const halfH = ROWS / 2 + 1.3;
+    const halfW = COLS / 2 + 0.8;
+    this.camDist = Math.max(halfH / t, halfW / (t * this.camera.aspect));
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Effects interface (logical pixel coordinates). */
+  shards(px: number, py: number, colors: readonly number[], count: number, power: number): void {
+    this.particles.burst(toWorldX(px), toWorldY(py), colors, count, power);
+  }
+  debris(px: number, py: number): void {
+    const c = this.dirtView.colorAt(px, py);
+    for (let i = 0; i < 3; i++) {
+      this.particles.spawn(
+        toWorldX(px) + (Math.random() - 0.5) * 0.4,
+        toWorldY(py) + (Math.random() - 0.5) * 0.4,
+        0.2 + Math.random() * 0.2,
+        (Math.random() - 0.5) * 0.05,
+        0.02 + Math.random() * 0.04,
+        Math.random() * 0.04,
+        c,
+        0.05 + Math.random() * 0.05,
+        24 + Math.random() * 16,
+        toWorldY(py) - 0.5,
+      );
+    }
+  }
+  popup(px: number, py: number, text: string, color: number): void {
+    this.popups.add(toWorldX(px), toWorldY(py), text, color);
+  }
+  shake(amount: number): void {
+    this.shakeAmt = Math.max(this.shakeAmt, amount);
+  }
+
+  /** Per-simulation-tick effect updates. */
+  tick(): void {
+    this.particles.update();
+    this.popups.update();
+    this.shakeAmt *= 0.86;
+    if (this.shakeAmt < 0.002) this.shakeAmt = 0;
+  }
+
+  clearEffects(): void {
+    this.particles.clear();
+  }
+
+  private syncMap<K, V extends View>(map: Map<K, V>, items: readonly K[], make: (k: K) => V, extra?: (v: V) => THREE.Object3D[]): void {
+    for (const k of items) {
+      if (!map.has(k)) {
+        const v = make(k);
+        map.set(k, v);
+        this.scene.add(v.root, ...(extra ? extra(v) : []));
+      }
+    }
+    for (const [k, v] of map) {
+      if (!items.includes(k)) {
+        this.scene.remove(v.root, ...(extra ? extra(v) : []));
+        v.dispose();
+        map.delete(k);
+      }
+    }
+  }
+
+  private syncFlowers(round: number): void {
+    if (round === this.flowerRound) return;
+    this.flowerRound = round;
+    for (const c of [...this.flowers.children]) {
+      this.flowers.remove(c);
+      if (c instanceof THREE.InstancedMesh) {
+        c.dispose();
+        (c.material as THREE.Material).dispose();
+      }
+    }
+    const big = Math.floor(round / 10);
+    const small = round % 10;
+    let x = COLS / 2 - 0.45;
+    const ground = ROWS / 2 - DIRT_TOP_ROW;
+    for (let i = 0; i < big + small; i++) {
+      const isBig = i < big;
+      const m = spriteMesh(isBig ? FLOWER_BIG : FLOWER_SMALL, isBig ? 0.085 : 0.07, lambert(), 3);
+      const h = (isBig ? 11 : 8) * (isBig ? 0.085 : 0.07);
+      m.position.set(x, ground + h / 2, -0.15);
+      m.userData.phase = i * 0.7;
+      this.flowers.add(m);
+      x -= isBig ? 0.9 : 0.6;
+    }
+  }
+
+  /** Drop render resolution when the GPU can't hold ~60fps (fill-rate bound on integrated GPUs). */
+  private adaptQuality(): void {
+    const now = performance.now();
+    const dt = now - this.lastFrameAt;
+    this.lastFrameAt = now;
+    // Ignore hitches from hidden/throttled tabs.
+    if (dt > 100 || document.hidden) return;
+    this.sampledFrames++;
+    if (dt > 19) this.slowFrames++;
+    if (this.sampledFrames < 90) return;
+    if (this.slowFrames > 45 && this.pixelRatio > 0.75) {
+      this.pixelRatio = Math.max(0.75, this.pixelRatio - 0.25);
+      this.renderer.setPixelRatio(this.pixelRatio);
+      this.resize();
+    }
+    this.sampledFrames = 0;
+    this.slowFrames = 0;
+  }
+
+  render(s: SceneState, alpha: number): void {
+    this.frame++;
+    this.adaptQuality();
+    const tick = s.tick;
+    this.dirtView.sync(s.round);
+    this.syncFlowers(s.round);
+
+    const title = s.mode === 'title';
+    this.logo.visible = title;
+    if (this.titleDim) this.titleDim.visible = title;
+    if (title) {
+      this.logo.children.forEach((m, i) => {
+        m.position.y = (i === 0 ? 4.6 : 2.6) + Math.sin(this.frame * 0.03 + i) * 0.15;
+        m.rotation.y = Math.sin(this.frame * 0.015 + i * 0.5) * 0.18;
+      });
+    }
+
+    const od = s.overdrive > 0;
+    this.hero.update(s.player, alpha, tick, od);
+    this.pump.update(s.player, alpha, od, tick);
+
+    this.syncMap(this.enemyViews, s.enemies, (e) => new EnemyView(e), (v) => (v.fire ? [v.fire.root] : []));
+    for (const [e, v] of this.enemyViews) v.update(e, alpha, tick);
+    this.syncMap(this.rockViews, s.rocks, () => new RockView());
+    for (const [r, v] of this.rockViews) v.update(r, alpha);
+    this.syncMap(this.pickupViews, s.pickups, (p) => new PickupView(p));
+    for (const [p, v] of this.pickupViews) v.update(p, tick);
+
+    const m = new THREE.Matrix4();
+    this.starData.forEach((d, i) => {
+      const tw = d.s * (0.55 + 0.45 * Math.sin(this.frame * 0.05 + d.p));
+      m.makeScale(tw, tw, tw);
+      m.setPosition(d.x, d.y, d.z);
+      this.stars.setMatrixAt(i, m);
+    });
+    this.stars.instanceMatrix.needsUpdate = true;
+    this.flowers.children.forEach((f) => {
+      f.rotation.z = Math.sin(this.frame * 0.04 + (f.userData.phase as number)) * 0.08;
+    });
+
+    const sx = (Math.random() - 0.5) * this.shakeAmt;
+    const sy = (Math.random() - 0.5) * this.shakeAmt;
+    this.camera.position.set(
+      this.target.x + sx,
+      this.target.y + Math.sin(TILT) * this.camDist + sy,
+      this.target.z + Math.cos(TILT) * this.camDist,
+    );
+    this.camera.lookAt(this.target.x + sx, this.target.y + sy, this.target.z);
+    this.renderer.render(this.scene, this.camera);
+  }
+}

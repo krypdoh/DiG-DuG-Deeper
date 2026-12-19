@@ -1,0 +1,425 @@
+import {
+  CELL,
+  COLS,
+  EXTRA_LIFE_AT,
+  EXTRA_LIFE_EVERY,
+  LEFT,
+  DOWN,
+  PLAYER_SPEED,
+  POP_POINTS,
+  ROCK_POINTS,
+  ROWS,
+  START_X,
+  START_Y,
+  boxesOverlap,
+  stratumOfRow,
+} from './constants';
+import type { Input } from './Input';
+import { audio, type SfxName } from './sound';
+import type { DeathCause, Effects, GameCtx, GameMode } from './types';
+import { DirtGrid } from '../world/DirtGrid';
+import { generateLevel } from '../world/Level';
+import { Player } from '../entities/Player';
+import { Enemy } from '../entities/Enemy';
+import { Pooka } from '../entities/Pooka';
+import { Fygar } from '../entities/Fygar';
+import { Rock } from '../entities/Rock';
+import { Pickup, vegetablePoints } from '../entities/Bonus';
+import { Renderer, type SceneState } from '../render/Renderer';
+import { HUD } from '../ui/HUD';
+
+const HI_KEY = 'digdugdeeper.hiscore';
+const COMBO_WINDOW = 150;
+const OVERDRIVE_TICKS = 480;
+const POOKA_SHARDS = [0xf0382c, 0xff7a5a, 0xffe14a, 0xffffff, 0xb81e18];
+const FYGAR_SHARDS = [0x3ccc44, 0x1d8a2a, 0xfbf08a, 0x8cff8a, 0xff4a1c];
+const HERO_SHARDS = [0xf4f6ff, 0x2f6df2, 0x5fe0ff, 0xffc994];
+
+/** Owns the simulation, the state machine (Title, Ready, Playing, Dying, RoundClear, GameOver) and scoring. */
+export class Game implements GameCtx, SceneState {
+  mode: GameMode = 'title';
+  readonly dirt = new DirtGrid();
+  readonly player = new Player();
+  enemies: Enemy[] = [];
+  rocks: Rock[] = [];
+  pickups: Pickup[] = [];
+  round = 1;
+  tick = 0;
+  overdrive = 0;
+  readonly fx: Effects;
+
+  private score = 0;
+  private hi = 0;
+  private lives = 3;
+  private nextLife = EXTRA_LIFE_AT;
+  private modeT = 0;
+  private roundT = 0;
+  private paused = false;
+  private intro = false;
+  private introAcc = 0;
+  private combo = 0;
+  private lastPopTick = -9999;
+  private rocksFallen = 0;
+  private bonusSpawned = false;
+  private pickSpawned = false;
+  private pops = 0;
+  private hitstop = 0;
+  private walking = false;
+  private readonly renderer: Renderer;
+  private readonly hud: HUD;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    hudParent: HTMLElement,
+    private readonly input: Input,
+  ) {
+    this.renderer = new Renderer(canvas, this.dirt);
+    this.fx = this.renderer;
+    this.hud = new HUD(hudParent);
+    this.hi = Number(localStorage.getItem(HI_KEY) ?? 0) || 0;
+    this.input.onAnyKey = () => void audio.unlock();
+    // The audio module persists mute under this key; it exposes no getter.
+    this.hud.setMuted(localStorage.getItem('dd_muted') === '1');
+    this.enterTitle();
+  }
+
+  // ---- GameCtx ----
+  sfx(name: SfxName): void {
+    audio.sfx(name);
+  }
+
+  rockBlocks(x: number, y: number, self?: Rock): boolean {
+    for (const r of this.rocks) {
+      if (r !== self && r.solid && boxesOverlap({ x, y }, r, 0)) return true;
+    }
+    return false;
+  }
+
+  killPlayer(cause: DeathCause): void {
+    if (this.player.state !== 'alive' || this.mode !== 'playing') return;
+    this.player.die(cause);
+    this.setMode('dying');
+    this.overdrive = 0;
+    this.setWalking(false);
+    audio.stopMusic();
+    audio.sfx('death');
+    this.fx.shake(0.25);
+  }
+
+  activeEnemyCount(): number {
+    let n = 0;
+    for (const e of this.enemies) if (e.active) n++;
+    return n;
+  }
+
+  enemyPopped(e: Enemy, horizontal: boolean): void {
+    const row = Math.round(e.y / CELL);
+    let base = POP_POINTS[stratumOfRow(row)];
+    if (e.kind === 'fygar' && horizontal) base *= 2;
+    this.combo = this.tick - this.lastPopTick <= COMBO_WINDOW ? Math.min(this.combo + 1, 8) : 1;
+    this.lastPopTick = this.tick;
+    const pts = base * this.combo;
+    this.award(pts, e.cx, e.cy - 4, this.combo > 1 ? 0xffe14a : 0xffffff);
+    if (this.combo > 1) this.fx.popup(e.cx, e.cy + 8, `x${this.combo}`, 0xff3cc8);
+    this.fx.shards(e.cx, e.cy, e.kind === 'fygar' ? FYGAR_SHARDS : POOKA_SHARDS, 70, 1.7);
+    this.fx.shake(0.16);
+    audio.sfx('pop');
+    this.hitstop = 3;
+    this.pops++;
+  }
+
+  rockLanded(_r: Rock, crushed: Enemy[]): void {
+    this.rocksFallen++;
+    const victims = crushed.filter((e) => e.state === 'crushed');
+    for (const e of victims) {
+      e.state = 'dead';
+      this.fx.shards(e.cx, e.cy, e.kind === 'fygar' ? FYGAR_SHARDS : POOKA_SHARDS, 40, 1.2);
+    }
+    if (victims.length > 0) {
+      const pts = ROCK_POINTS[Math.min(victims.length, ROCK_POINTS.length - 1)];
+      this.award(pts, _r.cx, _r.cy - 6, 0xffe14a);
+    }
+    if (this.rocksFallen >= 2 && !this.bonusSpawned) {
+      this.bonusSpawned = true;
+      this.pickups.push(new Pickup('vegetable', START_X, START_Y, 600, this.round));
+      audio.sfx('bonus');
+    }
+  }
+
+  // ---- flow ----
+  private setMode(m: GameMode): void {
+    this.mode = m;
+    this.modeT = 0;
+  }
+
+  private setWalking(w: boolean): void {
+    if (w === this.walking) return;
+    this.walking = w;
+    audio.setWalking(w);
+  }
+
+  private enterTitle(): void {
+    this.setMode('title');
+    this.round = 1;
+    this.loadRound();
+    this.player.state = 'hidden';
+    audio.playMusic('title');
+  }
+
+  private newGame(): void {
+    this.score = 0;
+    this.lives = 3;
+    this.nextLife = EXTRA_LIFE_AT;
+    this.round = 1;
+    this.startRound();
+  }
+
+  private loadRound(): void {
+    const layout = generateLevel(this.round, this.dirt);
+    this.enemies = layout.enemies.map((s) => (s.kind === 'fygar' ? new Fygar(s.x, s.y, s.dir) : new Pooka(s.x, s.y, s.dir)));
+    for (const e of this.enemies) e.resetToSpawn(this.round);
+    this.rocks = layout.rocks.map((r) => new Rock(r.x, r.y));
+    this.pickups = [];
+    this.renderer.clearEffects();
+  }
+
+  private startRound(): void {
+    this.loadRound();
+    this.rocksFallen = 0;
+    this.bonusSpawned = false;
+    this.pickSpawned = false;
+    this.pops = 0;
+    this.roundT = 0;
+    this.overdrive = 0;
+    this.combo = 0;
+    this.player.spawn((COLS - 1) * CELL, CELL, LEFT);
+    this.intro = true;
+    this.introAcc = 0;
+    this.setMode('ready');
+    audio.playMusic('roundStart');
+  }
+
+  private respawn(): void {
+    for (const e of this.enemies) if (e.active) e.resetToSpawn(this.round);
+    this.rocks = this.rocks.filter((r) => r.state !== 'gone');
+    this.player.spawn(START_X, START_Y, LEFT);
+    this.intro = false;
+    this.setMode('ready');
+    audio.playMusic('roundStart');
+  }
+
+  private award(points: number, px: number, py: number, color = 0xffffff): void {
+    this.score += points;
+    this.fx.popup(px, py, String(points), color);
+    while (this.score >= this.nextLife) {
+      this.lives++;
+      this.nextLife = this.nextLife === EXTRA_LIFE_AT ? EXTRA_LIFE_AT + EXTRA_LIFE_EVERY : this.nextLife + EXTRA_LIFE_EVERY;
+      audio.sfx('extraLife');
+      this.fx.popup(this.player.cx, this.player.cy - 14, '1UP', 0x5fe0ff);
+    }
+    if (this.score > this.hi) {
+      this.hi = this.score;
+      localStorage.setItem(HI_KEY, String(this.hi));
+    }
+  }
+
+  // ---- per tick ----
+  update(): void {
+    const input = this.input;
+    if (input.pressed('KeyM')) this.hud.setMuted(audio.toggleMute());
+    if (input.pressed('KeyC')) this.hud.toggleCrt();
+
+    if (this.mode === 'playing' && (input.pressed('KeyP') || input.pressed('Escape'))) {
+      this.paused = !this.paused;
+      if (this.paused) {
+        this.setWalking(false);
+        audio.stopMusic();
+      } else audio.playMusic(this.overdrive > 0 ? 'overdrive' : 'main');
+    }
+    if (this.paused) {
+      input.consume();
+      return;
+    }
+
+    this.tick++;
+    this.modeT++;
+    switch (this.mode) {
+      case 'title':
+        for (const e of this.enemies) e.animT++;
+        if (input.pressed('Enter')) this.newGame();
+        break;
+      case 'ready':
+        this.updateReady();
+        break;
+      case 'playing':
+        this.updatePlaying();
+        break;
+      case 'dying':
+        this.player.update(this, input);
+        for (const r of this.rocks) r.update(this);
+        if (this.player.deathT === 80 && this.player.deathCause !== 'rock') {
+          this.fx.shards(this.player.cx, this.player.cy, HERO_SHARDS, 50, 1.2);
+        }
+        if (this.modeT >= 160) {
+          this.lives--;
+          if (this.lives <= 0) {
+            this.setMode('gameOver');
+            this.player.state = 'hidden';
+            audio.playMusic('gameOver');
+          } else this.respawn();
+        }
+        break;
+      case 'roundClear':
+        if (this.modeT >= 210) {
+          this.round++;
+          this.startRound();
+        }
+        break;
+      case 'gameOver':
+        if (this.modeT >= 420 || (this.modeT > 90 && input.pressed('Enter'))) this.enterTitle();
+        break;
+    }
+    this.renderer.tick();
+    input.consume();
+  }
+
+  private updateReady(): void {
+    for (const e of this.enemies) e.animT++;
+    const p = this.player;
+    p.savePrev();
+    p.walking = false;
+    if (this.intro) {
+      // The hero walks in along the surface and digs down to the center, as in the arcade.
+      const atX = p.x === START_X;
+      const atY = p.y === START_Y;
+      if (!atX || !atY) {
+        this.introAcc += PLAYER_SPEED;
+        while (this.introAcc >= 1) {
+          this.introAcc -= 1;
+          if (p.x !== START_X) p.stepOnce(this, LEFT);
+          else if (p.y !== START_Y) p.stepOnce(this, DOWN);
+        }
+        p.walking = true;
+        p.animT++;
+      } else if (this.modeT > 60) this.beginPlay();
+      if (p.x === START_X && p.y === START_Y && this.modeT < 60) this.modeT = 60;
+    } else if (this.modeT >= 110) this.beginPlay();
+  }
+
+  private beginPlay(): void {
+    this.player.facing = LEFT;
+    this.setMode('playing');
+    audio.playMusic(this.overdrive > 0 ? 'overdrive' : 'main');
+  }
+
+  private updatePlaying(): void {
+    if (this.hitstop > 0) {
+      this.hitstop--;
+      return;
+    }
+    this.roundT++;
+    const p = this.player;
+    p.update(this, this.input);
+    this.setWalking(p.walking);
+
+    for (const e of this.enemies) e.update(this);
+    const active = this.enemies.filter((e) => e.active);
+    if (active.length === 1 && this.roundT > 180) active[0].startFlee();
+    for (const r of this.rocks) r.update(this);
+
+    if (p.state === 'alive') {
+      for (const e of this.enemies) {
+        if (e.dangerous && boxesOverlap(p, e, 3)) {
+          this.killPlayer('enemy');
+          break;
+        }
+      }
+    }
+
+    this.updatePickups();
+
+    if (this.overdrive > 0 && --this.overdrive === 0 && this.mode === 'playing') audio.playMusic('main');
+
+    if (this.mode === 'playing' && this.activeEnemyCount() === 0 && !this.rocks.some((r) => r.state === 'fall')) {
+      this.setMode('roundClear');
+      this.setWalking(false);
+      this.player.pump.reset();
+      this.overdrive = 0;
+      audio.playMusic('roundClear');
+    }
+  }
+
+  private updatePickups(): void {
+    const p = this.player;
+    if (!this.pickSpawned && ((this.pops >= 1 && this.roundT > 480) || this.roundT > 1500)) this.spawnPick();
+    for (const k of this.pickups) {
+      k.update();
+      if (p.state === 'alive' && !k.expired && boxesOverlap(p, k, 3)) {
+        k.life = 0;
+        if (k.kind === 'vegetable') {
+          this.award(vegetablePoints(this.round), k.cx, k.cy - 4, 0x9cff8a);
+          audio.sfx('bonus');
+          this.fx.shards(k.cx, k.cy, [0xffe14a, 0x9cff8a, 0xffffff], 30, 1);
+        } else {
+          this.overdrive = OVERDRIVE_TICKS;
+          audio.sfx('powerup');
+          audio.playMusic('overdrive');
+          this.fx.popup(k.cx, k.cy - 4, 'OVERDRIVE!', 0xff3cc8);
+          this.fx.shards(k.cx, k.cy, [0xff3cc8, 0xfff04a, 0xffffff], 40, 1.3);
+          this.fx.shake(0.12);
+        }
+      }
+    }
+    this.pickups = this.pickups.filter((k) => !k.expired);
+  }
+
+  private spawnPick(): void {
+    this.pickSpawned = true;
+    const p = this.player;
+    const cands: [number, number][] = [];
+    for (let r = 2; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const x = c * CELL;
+        const y = r * CELL;
+        if (!this.dirt.passable(x, y) || this.rockBlocks(x, y)) continue;
+        if (Math.hypot(x - p.x, y - p.y) < 64) continue;
+        if (x === START_X && y === START_Y) continue;
+        cands.push([x, y]);
+      }
+    }
+    if (!cands.length) return;
+    const [x, y] = cands[Math.floor(Math.random() * cands.length)];
+    this.pickups.push(new Pickup('overdrive', x, y, 720, this.round));
+  }
+
+  // ---- per frame ----
+  render(alpha: number): void {
+    this.renderer.render(this, this.paused ? 1 : alpha);
+    const hud = this.hud;
+    hud.setScore(this.score);
+    hud.setHigh(this.hi);
+    hud.setRound(this.round);
+    hud.setLives(this.mode === 'title' ? 2 : Math.max(0, this.lives - 1));
+    hud.setCombo(this.combo, this.mode === 'playing' && this.tick - this.lastPopTick < COMBO_WINDOW);
+    hud.setOverdrive(this.overdrive / OVERDRIVE_TICKS);
+    hud.showTitle(this.mode === 'title');
+    switch (this.mode) {
+      case 'title':
+      case 'dying':
+        hud.message(null);
+        break;
+      case 'ready':
+        hud.message(this.intro ? `ROUND ${this.round}` : 'PLAYER 1', 'READY!');
+        break;
+      case 'playing':
+        hud.message(this.paused ? 'PAUSED' : null, this.paused ? 'P TO RESUME' : null);
+        break;
+      case 'roundClear':
+        hud.message('ROUND CLEAR!', null, '#ffe14a');
+        break;
+      case 'gameOver':
+        hud.message('GAME OVER', null, '#ff4a3a');
+        break;
+    }
+  }
+}

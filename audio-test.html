@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>DiG-DuG DeePeR — audio test</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111; color: #eee; padding: 24px; }
+    h2 { margin: 20px 0 8px; font-size: 16px; color: #fc6; }
+    button { margin: 4px; padding: 8px 14px; font-size: 14px; background: #333; color: #eee; border: 1px solid #555; border-radius: 6px; cursor: pointer; }
+    button:hover { background: #444; }
+    #walk.on { background: #2a6; }
+  </style>
+</head>
+<body>
+  <h1>Audio test</h1>
+  <p>Click anything to unlock audio. Hold <b>Space</b> (or toggle Walk) to make the main theme advance.</p>
+
+  <h2>Music</h2>
+  <div id="music"></div>
+  <button id="stop">Stop music</button>
+  <button id="walk">Walk: off</button>
+  <button id="mute">Toggle mute</button>
+
+  <h2>SFX</h2>
+  <div id="sfx"></div>
+
+  <script type="module">
+    import { audio } from './src/audio/index.ts';
+
+    const tracks = ['title', 'roundStart', 'main', 'overdrive', 'roundClear', 'gameOver'];
+    const sfx = ['pump', 'inflate', 'pop', 'rockWobble', 'rockFall', 'rockCrush', 'fire', 'death', 'bonus', 'powerup', 'extraLife', 'dig'];
+
+    const add = (parent, label, fn) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = async () => { await audio.unlock(); fn(); };
+      document.getElementById(parent).appendChild(b);
+    };
+    tracks.forEach((t) => add('music', t, () => audio.playMusic(t)));
+    sfx.forEach((s) => add('sfx', s, () => audio.sfx(s)));
+
+    document.getElementById('stop').onclick = () => audio.stopMusic();
+    const mute = document.getElementById('mute');
+    mute.onclick = () => { mute.textContent = audio.toggleMute() ? 'Muted' : 'Unmuted'; };
+
+    let walking = false;
+    const walkBtn = document.getElementById('walk');
+    const setWalk = (w) => {
+      walking = w;
+      audio.setWalking(w);
+      walkBtn.textContent = `Walk: ${w ? 'on' : 'off'}`;
+      walkBtn.classList.toggle('on', w);
+    };
+    walkBtn.onclick = () => setWalk(!walking);
+    addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); setWalk(true); } });
+    addEventListener('keyup', (e) => { if (e.code === 'Space') setWalk(false); });
+  </script>
+</body>
+</html>
