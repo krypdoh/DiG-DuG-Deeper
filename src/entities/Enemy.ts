@@ -1,4 +1,4 @@
-import { CELL, COLS, DX, DY, ROWS, isHoriz, opposite, type Dir, LEFT, RIGHT } from '../core/constants';
+import { CELL, COLS, DX, DY, ROWS, isHoriz, opposite, type Dir, LEFT, RIGHT, UP, DOWN } from '../core/constants';
 import { rand } from '../core/rng';
 import type { GameCtx } from '../core/types';
 import type { EnemyKind } from '../world/Level';
@@ -44,6 +44,12 @@ export class Enemy extends Entity {
   protected ghostTravel = 0;
   private gtx = 0;
   private gty = 0;
+  /** Ghost box currently overlaps dirt. */
+  private inDirt = false;
+  /** Ghost box has been entirely buried in dirt at least once. */
+  private seenDirt = false;
+  /** Cells of the tunnel network the ghost set off from (no rematerializing back into it). */
+  private origin = new Set<number>();
   private deflateT = 0;
   private popT = 0;
   private isHooked = false;
@@ -98,8 +104,9 @@ export class Enemy extends Entity {
   get dangerous(): boolean {
     return this.state === 'roam' || this.state === 'charge' || this.state === 'fire' || (this.state === 'flee' && !this.phasing);
   }
+  /** Eyes-only rendering: only while actually inside dirt. */
   get ghostVisual(): boolean {
-    return this.state === 'ghost' || (this.state === 'flee' && this.phasing);
+    return (this.state === 'ghost' && this.inDirt) || (this.state === 'flee' && this.phasing);
   }
 
   speed(ctx: GameCtx): number {
@@ -263,43 +270,115 @@ export class Enemy extends Entity {
   private becomeGhost(ctx: GameCtx): void {
     this.state = 'ghost';
     this.ghostTravel = 0;
+    this.seenDirt = false;
+    this.inDirt = false;
+    this.origin = this.floodCells(ctx, Math.round(this.x / CELL), Math.round(this.y / CELL));
     this.retarget(ctx);
   }
 
-  /** Pick the open cell nearest the hero (but not on top of him) to rematerialize in. */
+  private floodCells(ctx: GameCtx, c0: number, r0: number): Set<number> {
+    const seen = new Set<number>();
+    const stack: [number, number][] = [[c0, r0]];
+    while (stack.length) {
+      const [c, r] = stack.pop()!;
+      const k = r * COLS + c;
+      if (c < 0 || c >= COLS || r < 1 || r >= ROWS || seen.has(k) || !ctx.dirt.cellOpen(c, r)) continue;
+      seen.add(k);
+      stack.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
+    }
+    return seen;
+  }
+
+  /** A cell the ghost may rematerialize into. */
+  private landable(ctx: GameCtx, x: number, y: number): boolean {
+    if (!this.openCell(ctx, x, y)) return false;
+    if (this.seenDirt) return true;
+    return !this.origin.has(Math.round(y / CELL) * COLS + Math.round(x / CELL));
+  }
+
+  /** True when the whole box (inset 2px) is solid dirt. */
+  private buried(ctx: GameCtx): boolean {
+    for (let oy = 2; oy <= 14; oy += 6)
+      for (let ox = 2; ox <= 14; ox += 6) if (ctx.dirt.pointOpen(this.x + ox, this.y + oy)) return false;
+    return true;
+  }
+
+  /** Aim at the hero's tunnel: his current cell (he always stands in open ground). */
   private retarget(ctx: GameCtx): void {
     const p = ctx.player;
-    const pc = Math.round(p.x / CELL);
-    const pr = Math.round(p.y / CELL);
-    let best: [number, number] | null = null;
-    let bestD = Infinity;
-    for (let r = Math.max(1, pr - 4); r <= Math.min(ROWS - 1, pr + 4); r++) {
-      for (let c = Math.max(0, pc - 4); c <= Math.min(COLS - 1, pc + 4); c++) {
-        const x = c * CELL;
-        const y = r * CELL;
-        if (!ctx.dirt.passable(x, y) || ctx.rockBlocks(x, y)) continue;
-        const d = Math.hypot(x - p.x, y - p.y);
-        if (d < 28) continue;
-        const own = Math.hypot(x - this.x, y - this.y) < 8;
-        if (own && this.ghostTravel < 30) continue;
-        if (d < bestD) {
-          bestD = d;
-          best = [x, y];
+    let tx = Math.round(p.x / CELL) * CELL;
+    let ty = Math.round(p.y / CELL) * CELL;
+    if (!this.openCell(ctx, tx, ty)) {
+      // Hero is mid-lane or hidden: fall back to the nearest open cell to him.
+      let bestD = Infinity;
+      for (let r = 1; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const x = c * CELL;
+          const y = r * CELL;
+          if (!this.openCell(ctx, x, y)) continue;
+          const d = Math.hypot(x - p.x, y - p.y);
+          if (d < bestD) {
+            bestD = d;
+            tx = x;
+            ty = y;
+          }
         }
       }
     }
-    if (best) {
-      this.gtx = best[0];
-      this.gty = best[1];
-    } else {
-      this.gtx = Math.round(p.x / CELL) * CELL;
-      this.gty = Math.round(p.y / CELL) * CELL;
+    this.gtx = tx;
+    this.gty = ty;
+  }
+
+  private openCell(ctx: GameCtx, x: number, y: number): boolean {
+    return ctx.dirt.passable(x, y) && !ctx.rockBlocks(x, y);
+  }
+
+  /** Leave ghost mode at an integer, tunnel-legal position and resume tunnel AI. */
+  private materialize(ctx: GameCtx, x: number, y: number, dir: Dir | null): void {
+    this.x = x;
+    this.y = y;
+    this.inDirt = false;
+    this.state = this.fleeing ? 'flee' : 'roam';
+    this.acc = 0;
+    this.resetGhostTimer(ctx.round);
+    if (dir !== null) this.dir = dir;
+    else if (x % CELL === 0 && y % CELL === 0) this.chooseDir(ctx);
+    if (!this.canMove(ctx, this.dir) && this.canMove(ctx, opposite(this.dir))) this.dir = opposite(this.dir);
+  }
+
+  /**
+   * Once the eyes have been in dirt, rematerialize the moment they reach a
+   * tunnel: snap to a nearby cell, or onto the lane of a straight tunnel.
+   */
+  private tryMaterialize(ctx: GameCtx): boolean {
+    const SNAP = 6;
+    const p = ctx.player;
+    const cx = Math.round(this.x / CELL) * CELL;
+    const cy = Math.round(this.y / CELL) * CELL;
+    const offX = Math.abs(this.x - cx);
+    const offY = Math.abs(this.y - cy);
+    if (offX <= SNAP && offY <= SNAP && this.landable(ctx, cx, cy)) {
+      this.materialize(ctx, cx, cy, null);
+      return true;
     }
+    const rx = Math.round(this.x);
+    const ry = Math.round(this.y);
+    // Horizontal tunnel lane: snap y onto the row, keep x.
+    if (offY <= SNAP && this.landable(ctx, rx, cy)) {
+      this.materialize(ctx, rx, cy, p.x >= rx ? RIGHT : LEFT);
+      return true;
+    }
+    // Vertical tunnel lane: snap x onto the column, keep y.
+    if (offX <= SNAP && this.landable(ctx, cx, ry)) {
+      this.materialize(ctx, cx, ry, p.y >= ry ? DOWN : UP);
+      return true;
+    }
+    return false;
   }
 
   private ghostMove(ctx: GameCtx): void {
     this.ghostTravel++;
-    if (this.ghostTravel % 30 === 0) this.retarget(ctx);
+    if (this.ghostTravel % 20 === 0) this.retarget(ctx);
     const s = this.speed(ctx) * 0.65;
     const dx = this.gtx - this.x;
     const dy = this.gty - this.y;
@@ -308,16 +387,17 @@ export class Enemy extends Entity {
     if (d <= s) {
       this.x = this.gtx;
       this.y = this.gty;
-      if (ctx.dirt.passable(this.x, this.y) && !ctx.rockBlocks(this.x, this.y)) {
-        this.state = this.fleeing ? 'flee' : 'roam';
-        this.acc = 0;
-        this.resetGhostTimer(ctx.round);
-        this.chooseDir(ctx);
-      } else this.retarget(ctx);
-      return;
+    } else {
+      this.x += (dx / d) * s;
+      this.y += (dy / d) * s;
     }
-    this.x += (dx / d) * s;
-    this.y += (dy / d) * s;
+    this.inDirt = !ctx.dirt.passable(Math.round(this.x), Math.round(this.y));
+    if (this.inDirt && !this.seenDirt && this.buried(ctx)) this.seenDirt = true;
+    if (this.tryMaterialize(ctx)) return;
+    if (d <= s) {
+      if (this.openCell(ctx, this.x, this.y)) this.materialize(ctx, this.x, this.y, null);
+      else this.retarget(ctx);
+    }
   }
 
   /** Last enemy standing: head up to the surface, then run off the left edge. */
