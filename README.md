@@ -1,0 +1,69 @@
+# DiG-DuG DeePeR
+
+A voxel, true-3D reimagining of the classic arcade digger, built with Three.js, Vite and TypeScript. Tunnel through layered dirt, pump up puffballs and fire-breathing drakes, drop rocks on them, and shred through it all to a heavy-guitar soundtrack.
+
+All characters, models, melodies and sound effects are original. No external art or audio assets are used: models are built from voxels in code and every sound is synthesized live with the Web Audio API.
+
+## Running it
+
+Requires [Node.js](https://nodejs.org/) 18 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+Vite prints the local address (port 5199 by default, e.g. http://localhost:5199/). Press any key once on the page to enable sound, since browsers block audio until you interact.
+
+| Command           | What it does                                   |
+| ----------------- | ---------------------------------------------- |
+| `npm run dev`     | Start the dev server with hot reload           |
+| `npm run build`   | Type-check and build a static site into `dist/` |
+| `npm run preview` | Serve the production build locally             |
+
+The build uses relative paths, so `dist/` can be hosted from any static web server or subfolder.
+
+## Controls
+
+| Key                         | Action                          |
+| --------------------------- | ------------------------------- |
+| Arrow keys / WASD           | Move and dig                    |
+| Space / Ctrl                | Fire the pump (tap to inflate)  |
+| Enter                       | Start game                      |
+| P / Esc                     | Pause                           |
+| M                           | Mute / unmute (remembered)      |
+| C                           | Toggle the CRT screen effect    |
+
+## Gameplay
+
+- **Dig** tunnels through four colored layers of dirt.
+- **Pump** enemies until they pop. Enemies popped in deeper layers are worth more, and drakes are worth double when popped horizontally.
+- **Rocks** fall when you dig out from under them. Crushing several enemies with one rock scores big.
+- **Combos**: pop enemies in quick succession for a score multiplier of up to x8.
+- **Bonus vegetable**: appears in the center of the field after two rocks have fallen.
+- **Overdrive**: grab the guitar pick power-up for a longer, piercing pump that hooks every enemy in line, with its own shred soundtrack.
+- **Extra lives** at 10,000 points and every 40,000 after that.
+- The main theme only plays while you walk, and pauses when you stop.
+
+## Project layout
+
+```
+src/
+  main.ts        entry point
+  core/          game loop, state machine, input, constants
+  entities/      player, pump, enemies, rocks, pickups
+  world/         dirt grid and level generation
+  render/        Three.js renderer, voxel models, particles
+  ui/            HUD overlay and pixel font
+  audio/         synthesized heavy-guitar music and sound effects
+```
+
+### Audio
+
+The `src/audio` module is pure Web Audio with no samples:
+
+- **Guitar**: sawtooth voices through a two-stage high-gain amp model with a cabinet simulation. Rhythm guitars are double-tracked and panned hard left and right.
+- **Drums and bass**: synthesized kick, snare, hats, crash and electric bass.
+- **Music**: a lookahead step sequencer playing the title riff, the walking-gated main theme, the Overdrive shred loop, and short stingers for round start, round clear and game over.
+
+The game talks to it through a small API exported from `src/audio/index.ts` (`audio.playMusic`, `audio.sfx`, `audio.setWalking`, `audio.toggleMute`, and so on).
