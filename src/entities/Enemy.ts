@@ -1,5 +1,4 @@
 import { CELL, COLS, DX, DY, ROWS, isHoriz, opposite, type Dir, LEFT, RIGHT, UP, DOWN } from '../core/constants';
-import { rand } from '../core/rng';
 import type { GameCtx } from '../core/types';
 import type { EnemyKind } from '../world/Level';
 import { Entity } from './Entity';
@@ -18,6 +17,7 @@ export type EnemyState =
 
 const DEFLATE_TICKS = 48;
 const POP_DELAY = 10;
+const DEFLATE_FREEZE = 36;
 
 /**
  * Shared enemy brain: tunnel-following with a chase bias, ghost mode through
@@ -37,14 +37,15 @@ export class Enemy extends Entity {
   readonly spawnY: number;
   readonly spawnDir: Dir;
 
+  /** Set by the game's ghost scheduler: go ghost at the next cell boundary. */
+  wantGhost = false;
   protected acc = 0;
-  protected ghostT = 0;
   protected ghostTravel = 0;
+  /** Ticks left of the stunned pause after deflating. */
+  private freezeT = 0;
   private gtx = 0;
   private gty = 0;
-  /** The hero's cell (px) and the tunnel cells connected to it, refreshed on retarget. */
-  private hx = 0;
-  private hy = 0;
+  /** Tunnel cells connected to the hero's cell, refreshed on retarget. */
   private heroNet = new Set<number>();
   /** Ghost box currently overlaps dirt. */
   private inDirt = false;
@@ -68,19 +69,15 @@ export class Enemy extends Entity {
     this.facingRight = dir !== LEFT;
   }
 
-  resetToSpawn(round: number): void {
+  resetToSpawn(): void {
     this.teleport(this.spawnX, this.spawnY);
     this.state = this.fleeing ? 'flee' : 'roam';
     this.dir = this.spawnDir;
     this.stage = 0;
     this.isHooked = false;
     this.crushedBy = null;
-    this.resetGhostTimer(round, true);
-  }
-
-  resetGhostTimer(round: number, initial = false): void {
-    const base = initial ? rand(300, 560) : rand(360, 720);
-    this.ghostT = Math.max(150, base - round * 25);
+    this.wantGhost = false;
+    this.freezeT = 0;
   }
 
   get active(): boolean {
@@ -112,11 +109,22 @@ export class Enemy extends Entity {
     return this.state === 'ghost' && this.inDirt;
   }
 
+  /**
+   * Arcade-style speed creep: faster in later rounds, the longer a round runs,
+   * and as the pack thins out (the last one standing is quickest).
+   */
   speed(ctx: GameCtx): number {
     let s = Math.min(0.36 + ctx.round * 0.03, 0.66);
-    if (ctx.activeEnemyCount() <= 2) s *= 1.12;
-    if (this.fleeing) s *= 1.25;
+    s *= 1 + Math.min(ctx.roundT / (60 * 60), 1) * 0.2;
+    const total = ctx.enemies.length;
+    if (total > 1) s *= 1 + 0.22 * (1 - (ctx.activeEnemyCount() - 1) / (total - 1));
+    if (this.fleeing) s *= 1.15;
     return s;
+  }
+
+  /** Is the tunnel this enemy is in connected to the hero? (The ghost scheduler skips those.) */
+  canReachHero(ctx: GameCtx): boolean {
+    return this.tunnelReachesHero(ctx);
   }
 
   hook(ctx: GameCtx, horiz: boolean): void {
@@ -169,13 +177,17 @@ export class Enemy extends Entity {
   update(ctx: GameCtx): void {
     this.savePrev();
     this.animT++;
+    // Stunned for a moment after fully deflating, like the arcade.
+    if (this.freezeT > 0 && (this.state === 'roam' || this.state === 'ghost' || this.state === 'flee')) {
+      this.freezeT--;
+      return;
+    }
     switch (this.state) {
       case 'roam':
-        this.ghostT--;
-        if (this.ghostT <= 0 && this.x % CELL === 0 && this.y % CELL === 0) {
-          // No need to ghost while the tunnels already lead to the hero; check again shortly.
-          if (this.tunnelReachesHero(ctx)) this.ghostT = 45;
-          else {
+        if (this.wantGhost && this.x % CELL === 0 && this.y % CELL === 0) {
+          this.wantGhost = false;
+          // The tunnels may have joined up with the hero's since the order was given.
+          if (!this.tunnelReachesHero(ctx)) {
             this.becomeGhost(ctx);
             break;
           }
@@ -205,6 +217,7 @@ export class Enemy extends Entity {
             this.stage = 0;
             this.isHooked = false;
             this.state = this.resume;
+            this.freezeT = DEFLATE_FREEZE;
           }
         }
         break;
@@ -252,6 +265,11 @@ export class Enemy extends Entity {
     if (isHoriz(d)) this.facingRight = d === RIGHT;
   }
 
+  /**
+   * Arcade junction rule: never turn back unless it's a dead end, and of the
+   * remaining exits take the one that ends up closest to the hero. In a sealed
+   * pocket this makes enemies pace back and forth until they're sent ghosting.
+   */
   private chooseDir(ctx: GameCtx): void {
     const opts: Dir[] = [];
     for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) if (this.canMove(ctx, d)) opts.push(d);
@@ -259,8 +277,7 @@ export class Enemy extends Entity {
     const fwd = opts.filter((d) => d !== opposite(this.dir));
     const pool = fwd.length ? fwd : opts;
     const p = ctx.player;
-    const chase = Math.min(0.45 + ctx.round * 0.06, 0.85);
-    if (p.state === 'alive' && Math.random() < chase) {
+    if (p.state === 'alive') {
       let best = pool[0];
       let bestD = Infinity;
       for (const d of pool) {
@@ -350,12 +367,8 @@ export class Enemy extends Entity {
    */
   private leadsOn(ctx: GameCtx, c: number, r: number): boolean {
     if (this.fleeing) return r <= 1 || this.explore(ctx, c, r, (_, rr) => rr).best < r;
-    if (this.heroNet.has(r * COLS + c)) return true;
-    const hx = this.hx;
-    const hy = this.hy;
-    const dist = (cc: number, rr: number): number => Math.hypot(cc * CELL - hx, rr * CELL - hy);
-    const { best } = this.explore(ctx, c, r, dist);
-    return best === 0 || best <= dist(c, r) - CELL * 1.5;
+    // Arcade rule: solidify only in a tunnel that's connected to the hero.
+    return this.heroNet.has(r * COLS + c);
   }
 
   /**
@@ -370,8 +383,6 @@ export class Enemy extends Entity {
       return;
     }
     const [hx, hy] = this.heroCell(ctx);
-    this.hx = hx;
-    this.hy = hy;
     this.heroNet = this.explore(ctx, hx / CELL, hy / CELL, () => 0).seen;
     let tx = hx;
     let ty = hy;
@@ -427,7 +438,6 @@ export class Enemy extends Entity {
     this.inDirt = false;
     this.state = this.fleeing ? 'flee' : 'roam';
     this.acc = 0;
-    this.resetGhostTimer(ctx.round);
     if (dir !== null) this.dir = dir;
     else if (x % CELL === 0 && y % CELL === 0) this.chooseDir(ctx);
     if (!this.canMove(ctx, this.dir) && this.canMove(ctx, opposite(this.dir))) this.dir = opposite(this.dir);

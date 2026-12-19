@@ -19,8 +19,8 @@ export class Fygar extends Enemy {
     super('fygar', x, y, dir);
   }
 
-  override resetToSpawn(round: number): void {
-    super.resetToSpawn(round);
+  override resetToSpawn(): void {
+    super.resetToSpawn();
     this.fireLen = this.prevFireLen = 0;
     this.fireCd = rand(150, 300);
   }

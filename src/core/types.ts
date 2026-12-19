@@ -25,6 +25,8 @@ export interface GameCtx {
   readonly rocks: readonly Rock[];
   readonly round: number;
   readonly tick: number;
+  /** Ticks of play in the current round (drives the enemies' speed creep). */
+  readonly roundT: number;
   readonly overdrive: number;
   readonly fx: Effects;
   readonly cheats: Readonly<Cheats>;
