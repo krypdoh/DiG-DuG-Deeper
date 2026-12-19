@@ -1,4 +1,4 @@
-import { DX, DY, isHoriz, type Dir } from '../core/constants';
+import { CELL, DX, DY, isHoriz, type Dir } from '../core/constants';
 import type { Input } from '../core/Input';
 import type { GameCtx } from '../core/types';
 import type { Enemy } from './Enemy';
@@ -83,19 +83,22 @@ export class Pump {
             this.endExtend();
             return;
           }
-          for (const e of ctx.enemies) {
-            if (!e.hookable || this.hooked.includes(e)) continue;
-            if (tx >= e.x + 1 && tx <= e.x + 15 && ty >= e.y + 1 && ty <= e.y + 15) {
-              this.hooked.push(e);
-              e.hook(ctx, isHoriz(this.dir));
-              ctx.fx.shake(0.04);
-              ctx.fx.shards(tx, ty, od ? HOOK_SPARKS_OD : HOOK_SPARKS, od ? 14 : 9, 0.45);
-              this.pumps++;
-              this.pumpAge = 0;
-              if (!od) {
-                this.state = 'hooked';
-                return;
-              }
+          // Test the whole hose, not just the tip, so enemies stepping into the line
+          // behind the tip (or grazing it) are caught. Nearest enemy first.
+          const hits = ctx.enemies
+            .filter((e) => e.hookable && !this.hooked.includes(e) && this.hoseHits(p, e))
+            .sort((a, b) => this.distAlong(p, a) - this.distAlong(p, b));
+          for (const e of hits) {
+            this.hooked.push(e);
+            e.hook(ctx, isHoriz(this.dir));
+            ctx.fx.shake(0.04);
+            ctx.fx.shards(e.cx, e.cy, od ? HOOK_SPARKS_OD : HOOK_SPARKS, od ? 14 : 9, 0.45);
+            this.pumps++;
+            this.pumpAge = 0;
+            if (!od) {
+              this.len = Math.max(6, Math.min(this.len, this.distAlong(p, e)));
+              this.state = 'hooked';
+              return;
             }
           }
           if (this.len >= max) {
@@ -148,6 +151,27 @@ export class Pump {
       this.state = 'miss';
       this.t = 0;
     }
+  }
+
+  /** Does the hose (hero's edge to the tip, along his center line) touch the enemy's box? */
+  private hoseHits(p: Player, e: Enemy): boolean {
+    const horiz = isHoriz(this.dir);
+    const line = horiz ? p.cy : p.cx;
+    const lo = horiz ? e.y : e.x;
+    if (line < lo || line > lo + CELL) return false;
+    const origin = horiz ? p.cx : p.cy;
+    const sign = horiz ? DX[this.dir] : DY[this.dir];
+    const a = origin + sign * 4;
+    const b = origin + sign * this.len;
+    const start = horiz ? e.x : e.y;
+    return Math.max(a, b) >= start + 1 && Math.min(a, b) <= start + CELL - 1;
+  }
+
+  /** Distance from the hero's center to the near edge of the enemy along the hose. */
+  private distAlong(p: Player, e: Enemy): number {
+    const horiz = isHoriz(this.dir);
+    const d = horiz ? (e.cx - p.cx) * DX[this.dir] : (e.cy - p.cy) * DY[this.dir];
+    return Math.max(0, d - 7);
   }
 
   private rockAt(ctx: GameCtx, x: number, y: number): boolean {

@@ -99,9 +99,9 @@ export function generateLevel(round: number, dirt: DirtGrid): LevelLayout {
       // The rock and the dirt beneath it must be untouched.
       if (blocked[r * COLS + c] || blocked[(r + 1) * COLS + c]) continue;
       if (rocks.some((k) => Math.abs(k.x / CELL - c) <= 1 && Math.abs(k.y / CELL - r) <= 2)) continue;
+      // Rocks sit embedded in solid dirt; their cell is only opened once they fall.
       rocks.push({ x: c * CELL, y: r * CELL });
       blocked[r * COLS + c] = 1;
-      dirt.carveCell(c, r);
       break;
     }
   }

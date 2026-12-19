@@ -1,5 +1,8 @@
 import { HERO_ICON } from '../render/models/sprites';
+import { MAX_SCORES, type ScoreEntry } from '../core/HighScores';
 import { drawPixelText } from './PixelFont';
+
+const ORDINALS = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH', '9TH', '10TH'];
 
 class PixelLabel {
   readonly el: HTMLCanvasElement;
@@ -68,6 +71,13 @@ export class HUD {
   private readonly pressStart: PixelLabel;
   private livesShown = -1;
   private readonly crt: HTMLDivElement;
+  private readonly scores: HTMLDivElement;
+  private readonly scoreRows: PixelLabel[] = [];
+  private readonly scoresHint: PixelLabel;
+  private readonly entry: HTMLDivElement;
+  private readonly entryLetters: PixelLabel[] = [];
+  private readonly entryScore: PixelLabel;
+  private readonly entryHint: PixelLabel;
 
   constructor(parent: HTMLElement) {
     this.root = div(parent, 'hud');
@@ -115,6 +125,25 @@ export class HUD {
     new PixelLabel(tip, PINK, 2).set('GRAB THE GUITAR PICK FOR OVERDRIVE!');
     this.titleHi = new PixelLabel(this.title, RED, 3, 'gap');
 
+    this.scores = div(this.root, 'scores');
+    new PixelLabel(this.scores, YELLOW, 5, 'scores-title').set('HIGH SCORES');
+    const table = div(this.scores, 'scores-table');
+    for (let i = 0; i < MAX_SCORES; i++) this.scoreRows.push(new PixelLabel(table, WHITE, 3));
+    this.scoresHint = new PixelLabel(this.scores, CYAN, 2, 'blink');
+    this.scoresHint.set('PRESS ENTER TO PLAY');
+
+    this.entry = div(this.root, 'entry');
+    new PixelLabel(this.entry, YELLOW, 5, 'blink').set('NEW HIGH SCORE!');
+    this.entryScore = new PixelLabel(this.entry, WHITE, 4);
+    new PixelLabel(this.entry, CYAN, 3).set('ENTER YOUR INITIALS');
+    const letters = div(this.entry, 'entry-letters');
+    for (let i = 0; i < 3; i++) this.entryLetters.push(new PixelLabel(letters, WHITE, 10, 'entry-letter'));
+    this.entryHint = new PixelLabel(this.entry, '#8890a8', 2);
+    const hint2 = new PixelLabel(this.entry, '#8890a8', 2);
+    hint2.set('ARROWS: CHANGE/MOVE  BACKSPACE: BACK');
+    this.showScores(null);
+    this.showEntry(null);
+
     this.crt = div(parent, 'crt');
     this.setCrt(localStorage.getItem('dd_crt') !== '0');
   }
@@ -156,6 +185,38 @@ export class HUD {
     this.title.style.display = v ? 'flex' : 'none';
     this.root.classList.toggle('on-title', v);
   }
+  /** Show the high score table (null hides it); `highlight` is the rank to flash. */
+  showScores(entries: readonly ScoreEntry[] | null, highlight = -1, flashOn = true): void {
+    this.scores.style.display = entries ? 'flex' : 'none';
+    if (!entries) return;
+    this.scoreRows.forEach((row, i) => {
+      const e = entries[i];
+      if (!e) {
+        row.el.style.visibility = 'hidden';
+        return;
+      }
+      row.el.style.visibility = i === highlight && !flashOn ? 'hidden' : 'visible';
+      const text = `${ORDINALS[i]?.padEnd(4, ' ')}  ${e.name}  ${String(e.score).padStart(7, ' ')}  R${String(e.round).padEnd(2, ' ')}`;
+      const color = i === highlight ? PINK : i === 0 ? YELLOW : i < 3 ? CYAN : WHITE;
+      row.set(text, color);
+    });
+  }
+
+  /** Show the initials entry screen (null hides it). */
+  showEntry(state: { initials: readonly string[]; cursor: number; score: number; flashOn: boolean } | null): void {
+    this.entry.style.display = state ? 'flex' : 'none';
+    if (!state) return;
+    this.entryScore.set(String(state.score).padStart(6, '0'));
+    this.entryLetters.forEach((l, i) => {
+      const ch = state.initials[i] ?? 'A';
+      const active = i === state.cursor;
+      // Blank letters show as an underscore-like dash so the slot is visible.
+      l.set(ch === ' ' ? '-' : ch, active ? (state.flashOn ? YELLOW : PINK) : WHITE);
+      l.el.classList.toggle('active', active);
+    });
+    this.entryHint.set(state.cursor >= 2 ? 'PRESS ENTER TO SAVE' : 'TYPE A-Z OR 0-9');
+  }
+
   toggleCrt(): void {
     this.setCrt(!this.crt.classList.contains('on'));
   }

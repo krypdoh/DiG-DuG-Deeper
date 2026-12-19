@@ -46,7 +46,7 @@ export class Enemy extends Entity {
   private gty = 0;
   /** Ghost box currently overlaps dirt. */
   private inDirt = false;
-  /** Ghost box has been entirely buried in dirt at least once. */
+  /** Ghost's center has been inside dirt at least once. */
   private seenDirt = false;
   /** Cells of the tunnel network the ghost set off from (no rematerializing back into it). */
   private origin = new Set<number>();
@@ -96,6 +96,9 @@ export class Enemy extends Entity {
         return this.stage < 4;
       case 'flee':
         return !this.phasing;
+      case 'ghost':
+        // Drawn as a full body whenever it isn't inside dirt, so it must be hittable then.
+        return !this.inDirt;
       default:
         return false;
     }
@@ -127,7 +130,8 @@ export class Enemy extends Entity {
   inflate(ctx: GameCtx, horiz: boolean): void {
     if (this.state === 'dead' || this.state === 'crushed' || this.state === 'escaped') return;
     if (this.state !== 'inflated') {
-      this.resume = this.fleeing ? 'flee' : 'roam';
+      // A ghost may be off the tunnel grid; let it keep ghosting after deflating.
+      this.resume = this.fleeing ? 'flee' : this.state === 'ghost' ? 'ghost' : 'roam';
       this.onInterrupted();
       this.state = 'inflated';
     }
@@ -296,13 +300,6 @@ export class Enemy extends Entity {
     return !this.origin.has(Math.round(y / CELL) * COLS + Math.round(x / CELL));
   }
 
-  /** True when the whole box (inset 2px) is solid dirt. */
-  private buried(ctx: GameCtx): boolean {
-    for (let oy = 2; oy <= 14; oy += 6)
-      for (let ox = 2; ox <= 14; ox += 6) if (ctx.dirt.pointOpen(this.x + ox, this.y + oy)) return false;
-    return true;
-  }
-
   /** Aim at the hero's tunnel: his current cell (he always stands in open ground). */
   private retarget(ctx: GameCtx): void {
     const p = ctx.player;
@@ -351,7 +348,8 @@ export class Enemy extends Entity {
    * tunnel: snap to a nearby cell, or onto the lane of a straight tunnel.
    */
   private tryMaterialize(ctx: GameCtx): boolean {
-    const SNAP = 6;
+    // Once the eyes themselves are inside a tunnel, snap from anywhere in the cell.
+    const SNAP = ctx.dirt.pointOpen(this.x + 8, this.y + 8) ? 8 : 4;
     const p = ctx.player;
     const cx = Math.round(this.x / CELL) * CELL;
     const cy = Math.round(this.y / CELL) * CELL;
@@ -392,7 +390,8 @@ export class Enemy extends Entity {
       this.y += (dy / d) * s;
     }
     this.inDirt = !ctx.dirt.passable(Math.round(this.x), Math.round(this.y));
-    if (this.inDirt && !this.seenDirt && this.buried(ctx)) this.seenDirt = true;
+    // Crossing even a thin dirt wall counts: the eyes' center has been in dirt.
+    if (this.inDirt && !this.seenDirt && !ctx.dirt.pointOpen(this.x + 8, this.y + 8)) this.seenDirt = true;
     if (this.tryMaterialize(ctx)) return;
     if (d <= s) {
       if (this.openCell(ctx, this.x, this.y)) this.materialize(ctx, this.x, this.y, null);

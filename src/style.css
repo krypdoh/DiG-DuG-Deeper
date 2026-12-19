@@ -107,6 +107,41 @@ canvas.px {
   justify-content: space-between;
   gap: 28px;
 }
+.scores,
+.entry {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 22px 30px;
+  background: rgba(5, 6, 15, 0.86);
+  border: 3px solid #2a2f5a;
+  box-shadow: 0 0 0 3px #05060f, 0 0 24px rgba(95, 224, 255, 0.25);
+}
+.scores-title {
+  margin-bottom: 6px;
+}
+.scores-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.entry-letters {
+  display: flex;
+  gap: 22px;
+  margin: 6px 0;
+}
+.entry-letter {
+  padding-bottom: 6px;
+  border-bottom: 6px solid #2a2f5a;
+}
+.entry-letter.active {
+  border-bottom-color: #ffe14a;
+}
 .blink {
   animation: blink 1s steps(1) infinite;
 }

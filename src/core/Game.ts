@@ -15,6 +15,7 @@ import {
   stratumOfRow,
 } from './constants';
 import type { Input } from './Input';
+import { HighScores } from './HighScores';
 import { audio, type SfxName } from './sound';
 import type { DeathCause, Effects, GameCtx, GameMode } from './types';
 import { DirtGrid } from '../world/DirtGrid';
@@ -34,6 +35,12 @@ const OVERDRIVE_TICKS = 480;
 const POOKA_SHARDS = [0x9a52f0, 0xd8b8ff, 0xffa030, 0xffffff, 0x6a2ac0];
 const FYGAR_SHARDS = [0x22b5c9, 0x1680a0, 0xfff0c0, 0x3050d8, 0xffe14a];
 const HERO_SHARDS = [0xf4f6ff, 0x2f6df2, 0x5fe0ff, 0xffc994];
+const INITIAL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
+/** Title attract loop: title for this long, then the high score table. */
+const TITLE_TICKS = 600;
+const ATTRACT_SCORES_TICKS = 420;
+const RESULT_SCORES_TICKS = 600;
+const ENTRY_TIMEOUT_TICKS = 60 * 45;
 
 /** Owns the simulation, the state machine (Title, Ready, Playing, Dying, RoundClear, GameOver) and scoring. */
 export class Game implements GameCtx, SceneState {
@@ -65,6 +72,11 @@ export class Game implements GameCtx, SceneState {
   private pops = 0;
   private hitstop = 0;
   private walking = false;
+  private readonly highScores = new HighScores();
+  private initials = ['A', 'A', 'A'];
+  private cursor = 0;
+  /** Rank of the score just entered (flashes in the table), or -1. */
+  private lastRank = -1;
   private readonly renderer: Renderer;
   private readonly hud: HUD;
 
@@ -76,7 +88,7 @@ export class Game implements GameCtx, SceneState {
     this.renderer = new Renderer(canvas, this.dirt);
     this.fx = this.renderer;
     this.hud = new HUD(hudParent);
-    this.hi = Number(localStorage.getItem(HI_KEY) ?? 0) || 0;
+    this.hi = Math.max(Number(localStorage.getItem(HI_KEY) ?? 0) || 0, this.highScores.top);
     this.input.onAnyKey = () => void audio.unlock();
     // The audio module persists mute under this key; it exposes no getter.
     this.hud.setMuted(localStorage.getItem('dd_muted') === '1');
@@ -226,8 +238,11 @@ export class Game implements GameCtx, SceneState {
   // ---- per tick ----
   update(): void {
     const input = this.input;
-    if (input.pressed('KeyM')) this.hud.setMuted(audio.toggleMute());
-    if (input.pressed('KeyC')) this.hud.toggleCrt();
+    // While typing initials, M and C are letters, not shortcuts.
+    if (this.mode !== 'enterName') {
+      if (input.pressed('KeyM')) this.hud.setMuted(audio.toggleMute());
+      if (input.pressed('KeyC')) this.hud.toggleCrt();
+    }
 
     if (this.mode === 'playing' && (input.pressed('KeyP') || input.pressed('Escape'))) {
       this.paused = !this.paused;
@@ -247,6 +262,15 @@ export class Game implements GameCtx, SceneState {
       case 'title':
         for (const e of this.enemies) e.animT++;
         if (input.pressed('Enter')) this.newGame();
+        else if (this.modeT >= TITLE_TICKS) this.showScoreTable(-1);
+        break;
+      case 'scores':
+        for (const e of this.enemies) e.animT++;
+        if (this.modeT > 30 && input.pressed('Enter')) this.newGame();
+        else if (this.modeT >= (this.lastRank >= 0 ? RESULT_SCORES_TICKS : ATTRACT_SCORES_TICKS)) this.enterTitle();
+        break;
+      case 'enterName':
+        this.updateEntry();
         break;
       case 'ready':
         this.updateReady();
@@ -276,11 +300,62 @@ export class Game implements GameCtx, SceneState {
         }
         break;
       case 'gameOver':
-        if (this.modeT >= 420 || (this.modeT > 90 && input.pressed('Enter'))) this.enterTitle();
+        if (this.modeT >= 240 || (this.modeT > 90 && input.pressed('Enter'))) {
+          if (this.highScores.qualifies(this.score)) this.beginEntry();
+          else this.showScoreTable(-1);
+        }
         break;
     }
     this.renderer.tick();
     input.consume();
+  }
+
+  // ---- high scores ----
+  private showScoreTable(rank: number): void {
+    this.lastRank = rank;
+    this.setMode('scores');
+  }
+
+  private beginEntry(): void {
+    this.initials = ['A', 'A', 'A'];
+    this.cursor = 0;
+    this.setMode('enterName');
+    audio.sfx('extraLife');
+    audio.playMusic('title');
+  }
+
+  private updateEntry(): void {
+    const input = this.input;
+    for (const ch of input.typed) {
+      this.initials[this.cursor] = ch;
+      if (this.cursor < 2) this.cursor++;
+      audio.sfx('inflate');
+    }
+    const cycle = (step: number): void => {
+      const n = INITIAL_CHARS.length;
+      const i = INITIAL_CHARS.indexOf(this.initials[this.cursor] ?? 'A');
+      this.initials[this.cursor] = INITIAL_CHARS[(Math.max(0, i) + step + n) % n] ?? 'A';
+      audio.sfx('inflate');
+    };
+    if (input.pressed('ArrowUp')) cycle(1);
+    if (input.pressed('ArrowDown')) cycle(-1);
+    if (input.pressed('ArrowLeft') || input.pressed('Backspace')) this.cursor = Math.max(0, this.cursor - 1);
+    if (input.pressed('ArrowRight')) this.cursor = Math.min(2, this.cursor + 1);
+    // Ignore Enter briefly so mashing through GAME OVER doesn't save "AAA".
+    const confirm = this.modeT > 30 && input.pressed('Enter');
+    if (input.firePressed) {
+      if (this.cursor < 2) this.cursor++;
+      else this.submitEntry();
+      return;
+    }
+    if (confirm || this.modeT >= ENTRY_TIMEOUT_TICKS) this.submitEntry();
+  }
+
+  private submitEntry(): void {
+    const rank = this.highScores.add(this.initials.join(''), this.score, this.round);
+    this.hi = Math.max(this.hi, this.highScores.top);
+    audio.sfx('powerup');
+    this.showScoreTable(rank);
   }
 
   private updateReady(): void {
@@ -403,9 +478,16 @@ export class Game implements GameCtx, SceneState {
     hud.setCombo(this.combo, this.mode === 'playing' && this.tick - this.lastPopTick < COMBO_WINDOW);
     hud.setOverdrive(this.overdrive / OVERDRIVE_TICKS);
     hud.showTitle(this.mode === 'title');
+    const flash = Math.floor(this.tick / 10) % 2 === 0;
+    hud.showScores(this.mode === 'scores' ? this.highScores.entries : null, this.lastRank, flash);
+    hud.showEntry(
+      this.mode === 'enterName' ? { initials: this.initials, cursor: this.cursor, score: this.score, flashOn: flash } : null,
+    );
     switch (this.mode) {
       case 'title':
       case 'dying':
+      case 'scores':
+      case 'enterName':
         hud.message(null);
         break;
       case 'ready':

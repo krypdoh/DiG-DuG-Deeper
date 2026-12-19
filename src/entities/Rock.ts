@@ -38,6 +38,8 @@ export class Rock extends Entity {
           this.state = 'fall';
           this.t = 0;
           this.vy = 1.2;
+          // Break free of the dirt it was embedded in.
+          ctx.dirt.carveBox(this.x, this.y);
           ctx.sfx('rockFall');
         }
         break;
@@ -83,6 +85,7 @@ export class Rock extends Entity {
         return;
       }
       this.y += 1;
+      ctx.dirt.carveBox(this.x, this.y);
       this.checkCrush(ctx);
     }
   }

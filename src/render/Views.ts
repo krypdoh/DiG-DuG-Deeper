@@ -5,11 +5,12 @@ import type { Fygar } from '../entities/Fygar';
 import type { Player } from '../entities/Player';
 import type { Pickup } from '../entities/Bonus';
 import type { Rock } from '../entities/Rock';
-import { lambert, spriteMesh, unitBox, voxelMesh, type Voxel } from './VoxelModel';
-import { GHOST_EYES, GHOST_HALO, HARPOON_TIP, PICK, VEGETABLE_SPRITES } from './models/sprites';
+import { lambert, spriteMesh, spriteVoxels, unitBox, voxelMesh, type Voxel } from './VoxelModel';
+import { DRAKE_EYES, HARPOON_TIP, PICK, PUFF_EYES, VEGETABLE_SPRITES, haloOf } from './models/sprites';
 import { DRAKE_MOUTH, drakeVoxels, heroVoxels, puffVoxels } from './models/characters';
 
-const CHAR_VOX = 0.074;
+/** World units per pixel of the ghost-eye sprites. */
+const EYE_VOX = 0.1;
 /** World units per voxel for the 3D character models. */
 const MODEL_VOX = 0.05;
 const ORIGIN = { x: 0, y: 0 };
@@ -142,8 +143,11 @@ export class EnemyView implements View {
     this.a = voxelMesh(model(0), MODEL_VOX, this.mat, ORIGIN);
     this.b = voxelMesh(model(1), MODEL_VOX, this.mat, ORIGIN);
     this.body.position.set(0, fy ? DRAKE_Y : 0, MODEL_Z);
-    this.eyes = spriteMesh(GHOST_EYES, CHAR_VOX * 1.3, this.eyeMat, 1);
-    this.halo = spriteMesh(GHOST_HALO, CHAR_VOX * 1.3, this.haloMat, 1);
+    // Flat, chunky blocks: no puffy extrusion, big pixels.
+    const eyeSprite = fy ? DRAKE_EYES : PUFF_EYES;
+    this.eyes = voxelMesh(spriteVoxels(eyeSprite, 2, true), EYE_VOX, this.eyeMat);
+    this.halo = voxelMesh(spriteVoxels(haloOf(eyeSprite), 1, true), EYE_VOX, this.haloMat);
+    this.halo.position.z = -EYE_VOX;
     for (const m of [this.eyes, this.halo]) {
       m.castShadow = false;
       m.receiveShadow = false;
@@ -171,10 +175,11 @@ export class EnemyView implements View {
     this.ghostEyes.visible = ghost;
     if (ghost) {
       const k = Math.min(1, this.z / GHOST_Z);
-      const blink = 0.75 + Math.sin(tick * 0.35) * 0.25;
+      // Arcade-style stepped flicker and bob instead of smooth fades.
+      const blink = Math.floor(tick / 8) % 2 === 0 ? 1 : 0.6;
       this.eyeMat.opacity = blink;
-      this.haloMat.opacity = 0.5 * blink;
-      this.ghostEyes.position.y = Math.sin(tick * 0.12) * 0.05;
+      this.haloMat.opacity = 0.6 * blink;
+      this.ghostEyes.position.y = Math.floor(tick / 16) % 2 === 0 ? 0 : EYE_VOX * 0.5;
       this.ghostEyes.scale.setScalar(0.7 + 0.3 * k);
       this.ghostEyes.rotation.y = e.facingRight ? 0 : Math.PI;
       this.root.scale.set(1, 1, 1);
@@ -270,20 +275,26 @@ export class FireView implements View {
   }
 }
 
+/**
+ * A boulder exactly one cell across (16 voxels), squarish so it fills its cell.
+ * Its back half sits inside the dirt wall and only the dome pokes out of the
+ * dirt face, so it reads as embedded in the ground rather than in a hole.
+ */
 function rockVoxels(): Voxel[] {
   const out: Voxel[] = [];
   const cols = [0x8f857c, 0x7a7068, 0xa49a90, 0x655d57];
-  for (let y = 0; y < 13; y++) {
-    for (let x = 0; x < 14; x++) {
-      for (let z = -3; z <= 3; z++) {
-        const nx = (x - 6.5) / 7;
-        const ny = (y - 6.8) / 6.6;
-        const nz = z / 3.6;
-        const bump = Math.sin(x * 1.7 + y * 0.9) * 0.06 + Math.cos(y * 1.3 - z) * 0.05;
-        if (nx * nx + ny * ny * (ny < 0 ? 1.15 : 0.9) + nz * nz > 1 + bump) continue;
-        let c = cols[(x * 7 + y * 13 + (z + 3) * 3) % 4];
-        if (y < 4 && (x + y) % 3 === 0) c = 0xbcb2a6;
-        if ((x === 4 && y > 5 && y < 9) || (y === 8 && x > 4 && x < 8)) c = 0x4a433e;
+  const p = 2.8;
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      for (let z = -4; z <= 4; z++) {
+        const nx = Math.abs((x - 7.5) / 8);
+        const ny = Math.abs((y - 7.5) / 8);
+        const nz = Math.abs(z / 4.4);
+        const bump = Math.sin(x * 1.7 + y * 0.9) * 0.07 + Math.cos(y * 1.3 - z) * 0.05;
+        if (nx ** p + ny ** p + nz ** 2 > 1 + bump) continue;
+        let c = cols[(x * 7 + y * 13 + (z + 4) * 3) % 4];
+        if (y < 5 && (x + y) % 3 === 0) c = 0xbcb2a6;
+        if ((x === 5 && y > 6 && y < 11) || (y === 10 && x > 5 && x < 10)) c = 0x4a433e;
         out.push({ x, y, z, c });
       }
     }
@@ -291,12 +302,15 @@ function rockVoxels(): Voxel[] {
   return out;
 }
 
+/** Rock depth: the dirt face is at z≈0.375, so the dome protrudes ~0.2 in front of it. */
+const ROCK_Z = 0.3;
+
 export class RockView implements View {
   readonly root = new THREE.Group();
   private readonly mesh: THREE.InstancedMesh;
 
   constructor() {
-    this.mesh = voxelMesh(rockVoxels(), 0.068, lambert());
+    this.mesh = voxelMesh(rockVoxels(), 1 / 16, lambert());
     this.root.add(this.mesh);
   }
 
@@ -304,7 +318,7 @@ export class RockView implements View {
     this.root.visible = r.state !== 'gone';
     if (!this.root.visible) return;
     const [x, y] = interp(r, alpha);
-    this.root.position.set(x, y, 0);
+    this.root.position.set(x, y, ROCK_Z);
     this.root.rotation.z = 0;
     this.root.scale.set(1, 1, 1);
     if (r.state === 'wobble') this.root.rotation.z = Math.sin(r.t * 0.9) * 0.12;

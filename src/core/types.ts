@@ -14,7 +14,7 @@ export interface Effects {
 
 export type DeathCause = 'enemy' | 'fire' | 'rock';
 
-export type GameMode = 'title' | 'ready' | 'playing' | 'dying' | 'roundClear' | 'gameOver';
+export type GameMode = 'title' | 'ready' | 'playing' | 'dying' | 'roundClear' | 'gameOver' | 'enterName' | 'scores';
 
 /** What entities may see and call on the running game. */
 export interface GameCtx {

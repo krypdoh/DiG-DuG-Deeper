@@ -4,16 +4,38 @@ import { HERO_COLORS } from './characters';
 
 // All sprites face right; views mirror them for left.
 
-export const GHOST_EYES: Sprite = {
-  palette: { W: 0xffffff, K: 0x101018 },
-  rows: ['.WW...WW.', 'WWKK.WWKK', 'WWKK.WWKK', '.WW...WW.'],
+/** Puffball ghost eyes: big square whites with chunky pupils, like its bulging eyes. */
+export const PUFF_EYES: Sprite = {
+  palette: { W: 0xffffff, K: 0x101018, P: 0xd8b8ff },
+  rows: ['PWWWW.PWWWW', 'WWWKK.WWWKK', 'WWWKK.WWWKK', 'WWWKK.WWWKK', 'PWWWW.PWWWW'],
 };
 
-/** Dark backing one pixel larger than GHOST_EYES on every side, so the eyes read against bright dirt. */
-export const GHOST_HALO: Sprite = {
-  palette: { K: 0x05040a },
-  rows: ['..KKK.KKK..', '.KKKKKKKKK.', 'KKKKKKKKKKK', 'KKKKKKKKKKK', '.KKKKKKKKK.', '..KKK.KKK..'],
+/** Drake ghost eyes: yellow with vertical slit pupils under a heavy, angry brow. */
+export const DRAKE_EYES: Sprite = {
+  palette: { Y: 0xffe14a, K: 0x101018, C: 0x22d5e9 },
+  rows: ['CC....CC...', '.CCC...CCC.', '..YYY...YYY', '..YKY...YKY', '..YKY...YKY', '..YYY...YYY'],
 };
+
+/** Dark backing one pixel larger than `s` on every side, so the eyes read against bright dirt. */
+export function haloOf(s: Sprite): Sprite {
+  const h = s.rows.length;
+  const w = Math.max(...s.rows.map((r) => r.length));
+  const on = (x: number, y: number): boolean => {
+    const ch = s.rows[y]?.[x];
+    return ch !== undefined && ch !== '.' && ch !== ' ';
+  };
+  const rows: string[] = [];
+  for (let y = -1; y <= h; y++) {
+    let row = '';
+    for (let x = -1; x <= w; x++) {
+      let hit = false;
+      for (let dy = -1; dy <= 1 && !hit; dy++) for (let dx = -1; dx <= 1 && !hit; dx++) hit = on(x + dx, y + dy);
+      row += hit ? 'K' : '.';
+    }
+    rows.push(row);
+  }
+  return { palette: { K: 0x05040a }, rows };
+}
 
 export const HARPOON_TIP: Sprite = {
   palette: { W: 0xe6ecf5, G: 0x8c96a8 },

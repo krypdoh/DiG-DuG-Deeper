@@ -11,7 +11,9 @@ const DIR_KEYS: Record<string, Dir> = {
   KeyS: DOWN,
 };
 const FIRE_KEYS = new Set(['Space', 'ControlLeft', 'ControlRight']);
-const EDGE_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyP', 'Escape', 'KeyM', 'KeyC']);
+const EDGE_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyP', 'Escape', 'KeyM', 'KeyC', 'Backspace']);
+/** Arrow presses are also recorded as edges (including key repeat) for menu navigation. */
+const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
 /**
  * Keyboard state. Edge presses are latched until a simulation tick consumes
@@ -22,6 +24,7 @@ export class Input {
   private fireDown = false;
   private firePressLatch = false;
   private edges = new Set<string>();
+  private typedChars: string[] = [];
   onAnyKey: (() => void) | null = null;
 
   constructor(target: Window = window) {
@@ -40,6 +43,10 @@ export class Input {
     // Swallow browser shortcuts (Ctrl+D, Ctrl+S, space scroll...) while playing.
     if (gameKey || e.ctrlKey) e.preventDefault();
     this.onAnyKey?.();
+    if (ARROWS.has(code)) this.edges.add(code);
+    if (e.key.length === 1 && /[a-z0-9]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      this.typedChars.push(e.key.toUpperCase());
+    }
     if (dir !== undefined) {
       if (!this.held.includes(dir)) this.held.push(dir);
     } else if (FIRE_KEYS.has(code)) {
@@ -74,9 +81,14 @@ export class Input {
   pressed(code: string): boolean {
     return this.edges.has(code);
   }
+  /** Letters/digits typed since the last tick, uppercased. */
+  get typed(): readonly string[] {
+    return this.typedChars;
+  }
   /** Called at the end of each simulation tick. */
   consume(): void {
     this.firePressLatch = false;
     this.edges.clear();
+    this.typedChars = [];
   }
 }
