@@ -7,14 +7,15 @@ export const mtof = (m: number): number => 440 * Math.pow(2, (m - 69) / 12);
  *   musicBus ┐
  *            ├─> master -> compressor -> destination
  *   sfxBus   ┘
- * The context is only created inside unlock() so browsers never warn about
- * an AudioContext started without a user gesture.
+ * The live context is only created inside unlock() so browsers never warn
+ * about an AudioContext started without a user gesture.
  */
 export class AudioEngine {
-  ctx: AudioContext | null = null;
+  ctx: BaseAudioContext | null = null;
   master: GainNode | null = null;
   musicBus: GainNode | null = null;
   sfxBus: GainNode | null = null;
+  private live: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
   private muted: boolean;
   private readonly masterLevel = 0.8;
@@ -24,45 +25,52 @@ export class AudioEngine {
   }
 
   get ready(): boolean {
-    return this.ctx !== null && this.ctx.state === 'running';
+    return this.live !== null && this.live.state === 'running';
   }
 
   private init(): AudioContext | null {
-    if (this.ctx) return this.ctx;
+    if (this.live) return this.live;
     if (typeof window === 'undefined') return null;
     const w = window as unknown as { AudioContext?: AudioContextCtor; webkitAudioContext?: AudioContextCtor };
     const Ctor = w.AudioContext ?? w.webkitAudioContext;
     if (!Ctor) return null;
     try {
       const ctx = new Ctor({ latencyHint: 'interactive' });
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.knee.value = 10;
-      comp.ratio.value = 4;
-      comp.attack.value = 0.003;
-      comp.release.value = 0.2;
-      comp.connect(ctx.destination);
-
-      const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : this.masterLevel;
-      master.connect(comp);
-
-      const musicBus = ctx.createGain();
-      musicBus.gain.value = 0.5;
-      musicBus.connect(master);
-
-      const sfxBus = ctx.createGain();
-      sfxBus.gain.value = 1.0;
-      sfxBus.connect(master);
-
-      this.ctx = ctx;
-      this.master = master;
-      this.musicBus = musicBus;
-      this.sfxBus = sfxBus;
+      this.live = ctx;
+      this.attach(ctx);
       return ctx;
     } catch {
       return null;
     }
+  }
+
+  /** Build the bus graph on a context (also used to render offline for testing). */
+  attach(ctx: BaseAudioContext): void {
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -12;
+    comp.knee.value = 8;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.15;
+    comp.connect(ctx.destination);
+
+    const master = ctx.createGain();
+    master.gain.value = this.muted ? 0 : this.masterLevel;
+    master.connect(comp);
+
+    const musicBus = ctx.createGain();
+    musicBus.gain.value = 0.4;
+    musicBus.connect(master);
+
+    const sfxBus = ctx.createGain();
+    sfxBus.gain.value = 1.0;
+    sfxBus.connect(master);
+
+    this.ctx = ctx;
+    this.master = master;
+    this.musicBus = musicBus;
+    this.sfxBus = sfxBus;
+    this.noise = null;
   }
 
   async unlock(): Promise<void> {

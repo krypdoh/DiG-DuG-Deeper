@@ -1,16 +1,60 @@
-import { mtof, type AudioEngine } from './AudioEngine';
-import { playGuitar } from './Guitar';
+import type { AudioEngine } from './AudioEngine';
+import { GuitarAmp, pluck } from './Guitar';
 import { kick } from './Drums';
 import type { SfxName } from './index';
+
+interface SfxRig {
+  ctx: BaseAudioContext;
+  lead: GuitarAmp;
+  chordL: GuitarAmp;
+  chordR: GuitarAmp;
+}
 
 export class Sfx {
   private eng: AudioEngine;
   private inflateStep = 0;
   private lastInflate = -10;
   private lastDig = -10;
+  private guitars: SfxRig | null = null;
 
   constructor(eng: AudioEngine) {
     this.eng = eng;
+  }
+
+  /** Amps for guitar-based effects, built once per context on the SFX bus. */
+  private rig(out: AudioNode): SfxRig | null {
+    const ctx = this.eng.ctx;
+    if (!ctx) return null;
+    if (!this.guitars || this.guitars.ctx !== ctx) {
+      this.guitars = {
+        ctx,
+        lead: new GuitarAmp(ctx, out, { level: 0.32, drive: 1.3, tone: 4800, width: 0.3 }),
+        chordL: new GuitarAmp(ctx, out, { pan: -0.8, level: 0.26 }),
+        chordR: new GuitarAmp(ctx, out, { pan: 0.8, level: 0.26 }),
+      };
+    }
+    return this.guitars;
+  }
+
+  private chord(out: AudioNode, t: number, root: number, dur: number): void {
+    const g = this.rig(out);
+    if (!g) return;
+    const notes = [root, root + 7, root + 12];
+    pluck(g.chordL, t, notes, dur, { level: 0.55, detune: -4 });
+    pluck(g.chordR, t + 0.009, notes, dur, { level: 0.55, detune: 5 });
+  }
+
+  private lick(out: AudioNode, t: number, notes: number[], step: number, last: number, bendTo = 0): void {
+    const g = this.rig(out);
+    if (!g) return;
+    notes.forEach((m, i) => {
+      const final = i === notes.length - 1;
+      pluck(g.lead, t + i * step, [m], final ? last : step * 0.98, {
+        level: 0.6,
+        vibrato: final && last > 0.3,
+        bendTo: final ? bendTo : 0,
+      });
+    });
   }
 
   play(name: SfxName): void {
@@ -77,8 +121,8 @@ export class Sfx {
   // --- effects --------------------------------------------------------------
 
   private pump(out: AudioNode, t: number): void {
-    this.noise(out, 'bandpass', 500, 3200, t, 0.14, 0.5, 2.5);
-    this.tone(out, 'square', 220, 700, t, 0.09, 0.08);
+    this.noise(out, 'bandpass', 500, 3200, t, 0.14, 5.0, 2.5);
+    this.tone(out, 'sawtooth', 220, 700, t, 0.09, 0.5);
   }
 
   private inflate(out: AudioNode, t: number): void {
@@ -160,62 +204,46 @@ export class Sfx {
   }
 
   private death(out: AudioNode, t: number): void {
-    // Chromatic sad slide down on lead guitar, ending in a drooping bend.
-    const notes = [76, 75, 74, 73];
-    notes.forEach((m, i) => playGuitar(this.eng, out, t + i * 0.16, [m], 0.14, { gain: 0.32, drive: 10 }));
-    const tEnd = t + notes.length * 0.16;
-    playGuitar(this.eng, out, tEnd, [72], 0.9, { gain: 0.34, drive: 10, vibrato: true, bend: -2 });
-    playGuitar(this.eng, out, tEnd, [36, 43, 48], 0.9, { gain: 0.2 });
+    // Chromatic slide down the E minor shape, last note droops a whole step.
+    this.lick(out, t, [64, 63, 62, 61, 59], 0.15, 1.0, -2);
+    this.chord(out, t + 0.6, 40, 1.1);
   }
 
   private bonus(out: AudioNode, t: number): void {
-    [72, 76, 79, 84, 88, 91].forEach((m, i) => {
-      const f = mtof(m);
-      this.tone(out, 'square', f, f, t + i * 0.05, 0.09, 0.09);
-      this.tone(out, 'triangle', f * 2, f * 2, t + i * 0.05, 0.08, 0.07);
-    });
+    // Quick high pentatonic flurry.
+    this.lick(out, t, [71, 74, 76, 79, 83], 0.055, 0.3);
   }
 
   private powerup(out: AudioNode, t: number): void {
     const ctx = this.eng.ctx;
+    const g = this.rig(out);
     const slide = 0.35;
     const src = this.eng.noiseSource(t, slide + 0.02);
-    if (ctx && src) {
-      // Pick scraped down the wound strings.
+    if (ctx && g && src) {
+      // Pick scraped down the wound strings, straight into the amps.
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.value = 5;
-      bp.frequency.setValueAtTime(2800, t);
-      bp.frequency.exponentialRampToValueAtTime(250, t + slide);
-      const shaper = ctx.createWaveShaper();
-      const c = new Float32Array(1024);
-      for (let i = 0; i < c.length; i++) c[i] = Math.tanh(6 * ((i / (c.length - 1)) * 2 - 1));
-      shaper.curve = c;
-      shaper.oversample = '4x';
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 4500;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.05, t + slide);
-      src.connect(bp).connect(shaper).connect(lp).connect(g).connect(out);
+      bp.Q.value = 6;
+      bp.frequency.setValueAtTime(2600, t);
+      bp.frequency.exponentialRampToValueAtTime(220, t + slide);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.exponentialRampToValueAtTime(0.5, t + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.05, t + slide);
+      src.connect(bp).connect(env);
+      env.connect(g.chordL.input);
+      env.connect(g.chordR.input);
     }
     const hit = t + slide - 0.02;
-    playGuitar(this.eng, out, hit, [40, 47, 52], 1.1, { gain: 0.32, drive: 12 });
-    playGuitar(this.eng, out, hit + 0.05, [76], 1.0, { gain: 0.2, vibrato: true });
+    this.chord(out, hit, 40, 1.2);
+    this.lick(out, hit + 0.05, [76], 0, 1.0);
     kick(this.eng, out, hit, 0.8);
   }
 
   private extraLife(out: AudioNode, t: number): void {
-    [60, 64, 67, 72, 76, 79, 84].forEach((m, i) => {
-      const f = mtof(m);
-      this.tone(out, 'square', f, f, t + i * 0.06, 0.1, 0.09);
-    });
-    const tl = t + 7 * 0.06;
-    playGuitar(this.eng, out, tl, [79], 0.12, { gain: 0.28 });
-    playGuitar(this.eng, out, tl + 0.13, [84], 0.6, { gain: 0.3, vibrato: true });
-    playGuitar(this.eng, out, tl + 0.13, [48, 55, 60], 0.6, { gain: 0.18 });
+    // Ascending E minor pentatonic run into a held, vibrato'd high note over a chord.
+    this.lick(out, t, [64, 67, 69, 71, 74, 76, 79], 0.06, 0.7);
+    this.chord(out, t + 0.36, 40, 0.8);
   }
 
   private dig(out: AudioNode, t: number): void {

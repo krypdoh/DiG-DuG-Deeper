@@ -1,162 +1,200 @@
 import { mtof, type AudioEngine } from './AudioEngine';
 
-export interface GuitarOpts {
-  /** Short decay, darker cab: the chugging rhythm tone. */
-  palmMute?: boolean;
-  /** Delayed vibrato for sustained lead notes. */
-  vibrato?: boolean;
-  /** Peak output level (post-distortion). */
-  gain?: number;
-  /** Pre-shaper gain; higher = more saturation. */
-  drive?: number;
-  /** Bend in semitones, ramped over the back 70% of the note. */
-  bend?: number;
-  /** Cabinet low-pass cutoff in Hz. */
-  tone?: number;
-}
-
-const makeCurve = (k: number) => {
-  const n = 2048;
+const makeCurve = (k: number, hard: boolean) => {
+  const n = 4096;
   const c = new Float32Array(n);
-  const norm = Math.tanh(k);
+  const norm = hard ? 1 : Math.tanh(k);
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;
     // Slight asymmetry adds even harmonics, like a tube stage.
-    c[i] = Math.tanh(k * (x + 0.08 * x * x)) / norm;
+    const y = k * (x + 0.06 * x * x);
+    c[i] = hard ? Math.max(-1, Math.min(1, y / Math.pow(1 + Math.pow(Math.abs(y), 2.5), 1 / 2.5))) : Math.tanh(y) / norm;
   }
   return c;
 };
-const curves = new Map<number, ReturnType<typeof makeCurve>>();
-const curveFor = (k: number) => {
-  let c = curves.get(k);
+const curves = new Map<string, ReturnType<typeof makeCurve>>();
+const curveFor = (k: number, hard = false) => {
+  const key = `${k}:${hard}`;
+  let c = curves.get(key);
   if (!c) {
-    c = makeCurve(k);
-    curves.set(k, c);
+    c = makeCurve(k, hard);
+    curves.set(key, c);
   }
   return c;
 };
 
-function peaking(ctx: AudioContext, f: number, gainDb: number, q: number): BiquadFilterNode {
-  const b = ctx.createBiquadFilter();
-  b.type = 'peaking';
-  b.frequency.value = f;
-  b.gain.value = gainDb;
-  b.Q.value = q;
-  return b;
-}
-
-function filter(ctx: AudioContext, type: BiquadFilterType, f: number, q: number): BiquadFilterNode {
+function biquad(ctx: BaseAudioContext, type: BiquadFilterType, f: number, q: number, gainDb = 0): BiquadFilterNode {
   const b = ctx.createBiquadFilter();
   b.type = type;
   b.frequency.value = f;
   b.Q.value = q;
+  b.gain.value = gainDb;
   return b;
 }
 
-const VOICE: ReadonlyArray<readonly [OscillatorType, number, number]> = [
-  ['sawtooth', -7, 0.5],
-  ['sawtooth', 7, 0.5],
-  ['square', 0, 0.28],
-];
+export interface AmpOpts {
+  /** Multiplier on the default gain staging. */
+  drive?: number;
+  /** Cabinet cutoff in Hz. */
+  tone?: number;
+  /** Stereo position, -1..1. */
+  pan?: number;
+  level?: number;
+  /** Level of a short delayed copy on the opposite side, for width. */
+  width?: number;
+}
 
 /**
- * Distorted electric guitar. Pass one MIDI note for a lead, or several
- * (e.g. root/fifth/octave) for a power chord through one shared amp so the
- * notes intermodulate like a real distorted chord.
+ * A persistent high-gain amp + 4x12-style cab. Voices plug into `input`;
+ * every note played through the same amp intermodulates like a real rig.
+ *
+ *   in -> HP -> drive1 -> soft clip -> mid boost + tighten -> drive2 -> hard clip
+ *      -> low-mid thump / scoop / presence -> two cab low-passes -> fizz shelf -> pan -> out
  */
-export function playGuitar(
-  eng: AudioEngine,
-  dest: AudioNode,
-  t: number,
-  midis: number[],
-  dur: number,
-  o: GuitarOpts = {},
-): void {
-  const ctx = eng.ctx;
-  if (!ctx || midis.length === 0) return;
+export class GuitarAmp {
+  readonly ctx: BaseAudioContext;
+  readonly input: GainNode;
+
+  constructor(ctx: BaseAudioContext, dest: AudioNode, o: AmpOpts = {}) {
+    this.ctx = ctx;
+    const drive = o.drive ?? 1;
+    const tone = o.tone ?? 5000;
+    this.input = ctx.createGain();
+
+    const hp = biquad(ctx, 'highpass', 80, 0.7);
+    const pre1 = ctx.createGain();
+    pre1.gain.value = 7 * drive;
+    const sh1 = ctx.createWaveShaper();
+    sh1.curve = curveFor(1.2);
+    sh1.oversample = '4x';
+    const midBoost = biquad(ctx, 'peaking', 800, 0.8, 9);
+    const tighten = biquad(ctx, 'highpass', 160, 0.6);
+    const pre2 = ctx.createGain();
+    pre2.gain.value = 6 * drive;
+    const sh2 = ctx.createWaveShaper();
+    sh2.curve = curveFor(2, true);
+    sh2.oversample = '4x';
+
+    const thump = biquad(ctx, 'peaking', 110, 1.1, 7);
+    const scoop = biquad(ctx, 'peaking', 480, 1.0, -5);
+    const presence = biquad(ctx, 'peaking', 1900, 1.2, 3);
+    const cab1 = biquad(ctx, 'lowpass', tone, 1.0);
+    const cab2 = biquad(ctx, 'lowpass', tone * 1.2, 0.6);
+    const fizz = biquad(ctx, 'highshelf', 3500, 0.7, -9);
+    const out = ctx.createGain();
+    out.gain.value = o.level ?? 0.3;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = o.pan ?? 0;
+
+    this.input.connect(hp).connect(pre1).connect(sh1).connect(midBoost).connect(tighten)
+      .connect(pre2).connect(sh2).connect(thump).connect(scoop).connect(presence)
+      .connect(cab1).connect(cab2).connect(fizz).connect(out).connect(pan).connect(dest);
+
+    if (o.width) {
+      const d = ctx.createDelay(0.1);
+      d.delayTime.value = 0.017;
+      const g = ctx.createGain();
+      g.gain.value = o.width;
+      const p = ctx.createStereoPanner();
+      p.pan.value = -(o.pan ?? 0.6) || -0.6;
+      out.connect(d).connect(g).connect(p).connect(dest);
+    }
+  }
+}
+
+export interface PluckOpts {
+  /** Short choke and darker string: the chug. */
+  palmMute?: boolean;
+  /** Delayed vibrato for sustained notes. */
+  vibrato?: boolean;
+  /** Start this many semitones flat and bend up into the note. */
+  bendFrom?: number;
+  /** Bend by this many semitones over the back half of the note. */
+  bendTo?: number;
+  /** Signal level into the amp (affects saturation more than loudness). */
+  level?: number;
+  /** Extra detune in cents (used to separate double-tracked takes). */
+  detune?: number;
+}
+
+/**
+ * One picked note or chord into an amp. Envelopes sit before the distortion
+ * so the amp compresses sustain naturally and palm-mutes stay tight.
+ */
+export function pluck(amp: GuitarAmp, t: number, midis: number[], dur: number, o: PluckOpts = {}): void {
+  const ctx = amp.ctx;
+  if (midis.length === 0) return;
   const pm = o.palmMute === true;
-  const peak = o.gain ?? 0.3;
-  const drive = o.drive ?? (pm ? 7 : 10);
-  const noteLen = pm ? Math.min(dur, 0.14) : Math.max(dur, 0.02);
-  const release = pm ? 0.05 : 0.18;
-  const end = t + noteLen + release;
+  const len = pm ? Math.min(dur, 0.12) : Math.max(dur, 0.03);
+  const end = t + len + (pm ? 0.03 : 0.07);
+  const level = (o.level ?? 0.5) / Math.sqrt(midis.length);
+  const det = o.detune ?? 0;
 
-  const mix = ctx.createGain();
-  mix.gain.value = 0.45 / Math.sqrt(midis.length);
+  const damp = ctx.createBiquadFilter();
+  damp.type = 'lowpass';
+  damp.Q.value = 0.7;
+  if (pm) {
+    damp.frequency.setValueAtTime(1500, t);
+    damp.frequency.exponentialRampToValueAtTime(500, t + 0.06);
+  } else {
+    damp.frequency.setValueAtTime(4500, t);
+    damp.frequency.exponentialRampToValueAtTime(2200, t + 0.4);
+  }
 
-  let vib: GainNode | null = null;
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(level, t + 0.003);
+  if (pm) {
+    env.gain.exponentialRampToValueAtTime(level * 0.004, t + len);
+  } else {
+    env.gain.exponentialRampToValueAtTime(level * 0.45, t + Math.max(0.005, Math.min(0.3, len)));
+    env.gain.linearRampToValueAtTime(level * 0.3, t + len);
+  }
+  env.gain.exponentialRampToValueAtTime(0.0001, end);
+  damp.connect(env).connect(amp.input);
+
   const sources: OscillatorNode[] = [];
+  let vib: GainNode | null = null;
   if (o.vibrato) {
     const lfo = ctx.createOscillator();
-    lfo.frequency.value = 5.6;
+    lfo.frequency.value = 5.8;
     vib = ctx.createGain();
     vib.gain.setValueAtTime(0, t);
-    vib.gain.linearRampToValueAtTime(0, t + 0.12);
-    vib.gain.linearRampToValueAtTime(28, t + 0.4);
+    vib.gain.linearRampToValueAtTime(0, t + 0.15);
+    vib.gain.linearRampToValueAtTime(35, t + 0.45);
     lfo.connect(vib);
     sources.push(lfo);
   }
 
   for (const m of midis) {
     const f = mtof(m);
-    for (const [type, det, g] of VOICE) {
+    for (const spread of [-6, 6]) {
       const osc = ctx.createOscillator();
-      osc.type = type;
+      osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(f, t);
-      osc.detune.setValueAtTime(det, t);
-      if (o.bend) {
-        osc.detune.setValueAtTime(det, t + noteLen * 0.3);
-        osc.detune.linearRampToValueAtTime(det + o.bend * 100, t + noteLen);
+      const base = det + spread;
+      if (o.bendFrom) {
+        osc.detune.setValueAtTime(base - o.bendFrom * 100, t);
+        osc.detune.linearRampToValueAtTime(base, t + Math.min(0.1, len * 0.5));
+      } else {
+        osc.detune.setValueAtTime(base, t);
+      }
+      if (o.bendTo) {
+        osc.detune.setValueAtTime(base, t + len * 0.4);
+        osc.detune.linearRampToValueAtTime(base + o.bendTo * 100, t + len * 0.9);
       }
       if (vib) vib.connect(osc.detune);
-      const og = ctx.createGain();
-      og.gain.value = g;
-      osc.connect(og).connect(mix);
+      osc.connect(damp);
       sources.push(osc);
     }
   }
-
-  // Pre-EQ: tighten lows, push mids into the drive.
-  const hp = filter(ctx, 'highpass', pm ? 80 : 110, 0.7);
-  const mid = peaking(ctx, 850, 5, 0.8);
-
-  // Pick attack hits the drive harder, then settles.
-  const pre = ctx.createGain();
-  pre.gain.setValueAtTime(drive * 1.6, t);
-  pre.gain.exponentialRampToValueAtTime(drive, t + 0.06);
-
-  const shaper = ctx.createWaveShaper();
-  shaper.curve = curveFor(2.5);
-  shaper.oversample = '4x';
-
-  // Cabinet: steep roll-off around 4-5 kHz, scooped low-mids, presence bump.
-  const cab1 = filter(ctx, 'lowpass', o.tone ?? (pm ? 1700 : 4600), 0.9);
-  const cab2 = filter(ctx, 'lowpass', pm ? 3000 : 6500, 0.5);
-  const thump = peaking(ctx, 120, pm ? 6 : 3, 1);
-  const scoop = peaking(ctx, 420, -4, 1);
-  const presence = peaking(ctx, 2300, pm ? 0 : 3, 1.4);
-
-  const amp = ctx.createGain();
-  amp.gain.setValueAtTime(0.0001, t);
-  amp.gain.exponentialRampToValueAtTime(peak, t + 0.004);
-  if (pm) {
-    amp.gain.exponentialRampToValueAtTime(peak * 0.06, t + noteLen);
-  } else {
-    amp.gain.exponentialRampToValueAtTime(peak * 0.55, t + Math.max(0.006, Math.min(0.25, noteLen)));
-    amp.gain.linearRampToValueAtTime(peak * 0.42, t + noteLen);
-  }
-  amp.gain.exponentialRampToValueAtTime(0.0001, end);
-
-  mix.connect(hp).connect(mid).connect(pre).connect(shaper)
-    .connect(cab1).connect(cab2).connect(thump).connect(scoop).connect(presence)
-    .connect(amp).connect(dest);
 
   for (const s of sources) {
     s.start(t);
     s.stop(end + 0.02);
   }
-  const lastSrc = sources[sources.length - 1];
-  if (lastSrc) lastSrc.onended = () => amp.disconnect();
+  const last = sources[sources.length - 1];
+  if (last) last.onended = () => env.disconnect();
 }
 
 /** Picked electric bass: saw + sine through a mild drive and enveloped low-pass. */
@@ -165,7 +203,7 @@ export function playBass(eng: AudioEngine, dest: AudioNode, t: number, midi: num
   if (!ctx) return;
   const f = mtof(midi);
   const len = Math.max(dur, 0.05);
-  const end = t + len + 0.08;
+  const end = t + len + 0.05;
 
   const saw = ctx.createOscillator();
   saw.type = 'sawtooth';
@@ -175,24 +213,24 @@ export function playBass(eng: AudioEngine, dest: AudioNode, t: number, midi: num
   sine.frequency.value = f;
 
   const sawG = ctx.createGain();
-  sawG.gain.value = 0.5;
+  sawG.gain.value = 0.45;
   const sineG = ctx.createGain();
-  sineG.gain.value = 0.8;
+  sineG.gain.value = 0.9;
 
   const pre = ctx.createGain();
-  pre.gain.value = 2;
+  pre.gain.value = 2.5;
   const shaper = ctx.createWaveShaper();
   shaper.curve = curveFor(1.5);
   shaper.oversample = '2x';
 
-  const lp = filter(ctx, 'lowpass', 1800, 2);
-  lp.frequency.setValueAtTime(1800, t);
-  lp.frequency.exponentialRampToValueAtTime(450, t + 0.15);
+  const lp = biquad(ctx, 'lowpass', 1400, 1.5);
+  lp.frequency.setValueAtTime(1400, t);
+  lp.frequency.exponentialRampToValueAtTime(380, t + 0.12);
 
   const amp = ctx.createGain();
   amp.gain.setValueAtTime(0.0001, t);
   amp.gain.exponentialRampToValueAtTime(gain, t + 0.005);
-  amp.gain.exponentialRampToValueAtTime(gain * 0.6, t + Math.min(0.2, len));
+  amp.gain.exponentialRampToValueAtTime(gain * 0.6, t + Math.min(0.15, len));
   amp.gain.linearRampToValueAtTime(gain * 0.5, t + len);
   amp.gain.exponentialRampToValueAtTime(0.0001, end);
 

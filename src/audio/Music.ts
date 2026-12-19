@@ -1,13 +1,15 @@
 import type { AudioEngine } from './AudioEngine';
-import { playBass, playGuitar } from './Guitar';
+import { GuitarAmp, playBass, pluck } from './Guitar';
 import { crash, hat, kick, snare } from './Drums';
 import type { MusicTrack } from './index';
 
 interface Note {
   midi: number;
   len: number;
-  /** Rhythm part only: let the power chord ring instead of palm-muting. */
+  /** Rhythm: let the power chord ring instead of palm-muting. */
   open: boolean;
+  /** Lead: bend up a whole step into the note. */
+  bend: boolean;
 }
 type Part = (Note | null)[];
 
@@ -23,23 +25,22 @@ interface TrackDef {
   bass: Part;
   /** Per step: any of k(ick) s(nare) h(at) o(pen hat) c(rash). */
   drums: string[];
-  leadGain: number;
-  leadDrive: number;
-  /** Fraction of the notated length a lead note actually sounds. */
+  /** Fraction of the notated length a lead note sounds (1 = legato). */
   leadGate: number;
 }
 
 // ---------------------------------------------------------------------------
 // Notation: whitespace-separated tokens, one per step.
-//   C5 / F#4 / Bb3  note     .  rest     -  tie (extend previous note)
-//   trailing *      open (ringing) power chord in rhythm parts     |  ignored
+//   E4 / F#4 / Bb2  note    .  rest    -  tie (extend previous note)    |  ignored
+//   suffix *  open (ringing) power chord in rhythm parts
+//   suffix ^  lead note bent up a whole step into pitch
 // ---------------------------------------------------------------------------
 
 const PC: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
 function noteToMidi(name: string): number {
   const m = /^([A-G])([#b]?)(-?\d)$/.exec(name);
-  if (!m) return 60;
+  if (!m) return 64;
   const acc = m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0;
   return (Number(m[3]) + 1) * 12 + (PC[m[1] ?? 'C'] ?? 0) + acc;
 }
@@ -56,8 +57,9 @@ function parsePart(src: string): Part {
       if (last) last.len++;
       out.push(null);
     } else {
-      const open = tok.endsWith('*');
-      last = { midi: noteToMidi(open ? tok.slice(0, -1) : tok), len: 1, open };
+      const m = /^([^*^]+)([*^]*)$/.exec(tok);
+      const flags = m?.[2] ?? '';
+      last = { midi: noteToMidi(m?.[1] ?? tok), len: 1, open: flags.includes('*'), bend: flags.includes('^') };
       out.push(last);
     }
   }
@@ -68,115 +70,127 @@ function parseDrums(src: string): string[] {
   return src.split(/\s+/).filter((s) => s && s !== '|').map((s) => (s === '.' ? '' : s));
 }
 
-const n = (midi: number, len = 1, open = false): Note => ({ midi, len, open });
+const n = (midi: number, len = 1, open = false): Note => ({ midi, len, open, bend: false });
 
-/** Power-chord root in the low-E-string range (E2..D#3). */
-const rootMidi = (pc: string): number => 40 + ((noteToMidi(pc + '4') - 64 + 120) % 12);
+/** Bass doubles the rhythm guitar an octave down. */
+const bassFrom = (rhythm: Part): Part => rhythm.map((r) => (r ? n(r.midi - 12, r.len) : null));
 
-const SCALE = [0, 2, 4, 5, 7, 9, 11];
-/** Move `deg` scale degrees within C major (chromatic notes fall back to whole steps). */
-function dia(m: number, deg: number): number {
-  const idx = SCALE.indexOf(m % 12);
-  if (idx < 0) return m + deg * 2;
-  const k = idx + deg;
-  return (Math.floor(m / 12) + Math.floor(k / 7)) * 12 + (SCALE[((k % 7) + 7) % 7] ?? 0);
+/** Power-chord root in drop-D range (D2..C#3). */
+const rootMidi = (pc: string): number => 38 + ((noteToMidi(pc + '4') - 62 + 120) % 12);
+
+/** E minor pentatonic, for shred runs. */
+const PENT = [2, 4, 7, 9, 11];
+function pent(m: number, steps: number): number {
+  let oct = Math.floor(m / 12);
+  let idx = 0;
+  for (let i = 0; i < PENT.length; i++) if ((PENT[i] ?? 0) <= m % 12) idx = i;
+  if ((PENT[0] ?? 0) > m % 12) { oct--; idx = PENT.length - 1; }
+  const k = idx + steps;
+  oct += Math.floor(k / PENT.length);
+  return oct * 12 + (PENT[((k % PENT.length) + PENT.length) % PENT.length] ?? 0);
 }
 
 // ---------------------------------------------------------------------------
-// MAIN — original bouncy C-major walking tune: staccato eighth-note lead,
-// bass on the downbeats, palm-muted chugs on the off-beats ("oom-pah").
+// MAIN — an original arcade-style walking hook in E (minor pentatonic with a
+// mixolydian lift), played as a legato overdriven lead over driving drop-D
+// chugs locked to the kick, with a rock backbeat.
 // ---------------------------------------------------------------------------
 
 const MAIN_LEAD = `
-  C5 . G4 . C5 E5 G5 . | F5 . E5 . D5 . C5 . | D5 . A4 . D5 F5 A5 . | G5 . F5 . E5 . D5 . |
-  E5 . C5 . E5 G5 C6 . | B5 . A5 . G5 . F5 . | E5 . D5 . G4 . B4 . | C5 . . . C5 . . . |
-  A4 . C5 . F5 . A5 . | G5 . F5 . E5 . F5 . | G5 . E5 . C5 . E5 . | G5 - . . C6 . . . |
-  F5 . E5 . D5 . A4 . | B4 . D5 . G5 . F5 . | E5 . D5 . C5 . B4 . | C5 . E5 . C5 . . . |`;
-const MAIN_ROOTS = ['C', 'F', 'D', 'G', 'C', 'G', 'G', 'C', 'F', 'F', 'C', 'C', 'D', 'G', 'G', 'C'];
+  E4 - G4 A4 B4 - A4 G4 | A4 - B4 - G4 - E4 - | D5 - B4 D5 E5 - D5 B4 | A4 - - - B4^ - - - |
+  E4 - G4 A4 B4 - A4 G4 | A4 - B4 - D5 - E5 - | G5 - E5 D5 B4 - A4 G4 | A4 - B4 - - - - . |
+  E5 - - D5 E5 - G5 - | F#5 - E5 - D5 - B4 - | C5 - D5 E5 - D5 C5 B4 | A4 - - - D5^ - - - |
+  E5 - G5 - E5 D5 B4 - | D5 - - B4 A4 - G4 A4 | B4 - - - G4 - A4 - | B4 - - - - . A4 B4 |`;
+const MAIN_ROOTS = ['E', 'E', 'G', 'A', 'E', 'E', 'C', 'D', 'A', 'G', 'C', 'D', 'E', 'D', 'C', 'B'];
 
 function buildMain(): TrackDef {
   const rhythm: Part = [];
-  const bass: Part = [];
   const drums: string[] = [];
   MAIN_ROOTS.forEach((r, bar) => {
-    const root = rootMidi(r);
-    const b = root - 12;
-    rhythm.push(null, n(root), null, n(root), null, n(root), null, n(root));
-    bass.push(n(b), null, n(b + 7), null, n(b), null, n(b + 7), null);
-    const fill = bar % 8 === 7;
-    drums.push(...parseDrums(fill ? 'kh h sh h s s ks s' : 'kh h sh h kh kh sh h'));
+    const R = rootMidi(r);
+    const phraseEnd = bar % 4 === 3;
+    if (phraseEnd) {
+      rhythm.push(n(R, 1, true), n(R), n(R), n(R), n(R, 4, true), null, null, null);
+      drums.push(...parseDrums('kh kh sh kh kh . s s'));
+    } else {
+      rhythm.push(n(R, 1, true), n(R), n(R), n(R), n(R), n(R), n(R), n(R));
+      drums.push(...parseDrums('kh kh sh kh kh kh sh h'));
+    }
+    if (bar % 4 === 0) drums[bar * 8] += 'c';
   });
-  drums[0] = 'khc';
-  drums[64] = 'khc';
   return {
-    bpm: 150, spb: 2, loop: true, gated: true,
-    lead: parsePart(MAIN_LEAD), rhythm, bass, drums,
-    leadGain: 0.3, leadDrive: 9, leadGate: 0.7,
+    bpm: 160, spb: 2, loop: true, gated: true,
+    lead: parsePart(MAIN_LEAD), rhythm, bass: bassFrom(rhythm), drums,
+    leadGate: 0.98,
   };
 }
 
 // ---------------------------------------------------------------------------
-// OVERDRIVE — the main tune doubled into sixteenth-note shred arpeggios,
-// all-palm-muted machine-gun rhythm, driving bass and busier drums.
+// OVERDRIVE — full shred: the hook as 16th-note pentatonic runs, machine-gun
+// 16th chugs, double-kick throughout.
 // ---------------------------------------------------------------------------
 
 function buildOverdrive(main: TrackDef): TrackDef {
-  const lead: Part = [];
-  let prev = 60;
+  const sounding: number[] = [];
+  let cur = 64;
   for (const note of main.lead) {
-    if (note) {
-      prev = note.midi;
-      lead.push(n(prev), n(dia(prev, 2)));
-    } else {
-      lead.push(n(dia(prev, 4)), n(dia(prev, 2)));
-    }
+    if (note) cur = note.midi;
+    sounding.push(cur);
+  }
+  const lead: Part = [];
+  for (let i = 0; i < sounding.length; i += 2) {
+    const c = sounding[i] ?? 64;
+    const dir = (i / 2) % 2 === 0 ? 1 : -1;
+    lead.push(n(c), n(pent(c, dir)), n(pent(c, 2 * dir)), n(pent(c, dir)));
   }
   const rhythm: Part = [];
-  const bass: Part = [];
   const drums: string[] = [];
   MAIN_ROOTS.forEach((r, bar) => {
-    const root = rootMidi(r);
+    const R = rootMidi(r);
     for (let i = 0; i < 16; i++) {
-      rhythm.push(i === 0 ? n(root, 2, true) : i === 1 ? null : n(root));
-      bass.push(i % 2 === 0 ? n(root - 12, 2) : null);
-      let d = 'h';
+      rhythm.push(i === 0 ? n(R, 2, true) : i === 1 ? null : n(R));
+      let d = 'k';
       if (i === 4 || i === 12) d += 's';
-      else if (i % 2 === 0) d += 'k';
-      if (bar % 4 === 0 && i === 0) d += 'c';
-      if (bar % 8 === 7 && i >= 12) d = 'sk';
+      if (i % 2 === 0) d += 'h';
+      if (i === 0 && bar % 2 === 0) d += 'c';
       drums.push(d);
     }
   });
+  const bass: Part = [];
+  for (let i = 0; i < rhythm.length; i += 2) {
+    const r = rhythm[i] ?? null;
+    bass.push(r ? n(r.midi - 12, 2) : null, null);
+  }
   return {
-    bpm: 165, spb: 4, loop: true, gated: false,
+    bpm: 170, spb: 4, loop: true, gated: false,
     lead, rhythm, bass, drums,
-    leadGain: 0.24, leadDrive: 13, leadGate: 0.9,
+    leadGate: 0.95,
   };
 }
 
 // ---------------------------------------------------------------------------
-// TITLE — a heavier G-major riff with ringing power chords.
+// TITLE — a heavy E riff (with a flat-five crunch), then the hook on top.
 // ---------------------------------------------------------------------------
 
+const TITLE_RIFF = `
+  E2 E2 G2* - E2 E2 A2* - | E2 E2 Bb2* A2* - G2* - - |
+  E2 E2 G2* - E2 E2 A2* - | E2 E2 D3* - C3* - B2* - |`;
 const TITLE_LEAD = `
-  G4 B4 D5 G5 - - F#5 G5 | A5 - G5 E5 - - D5 . | C5 E5 G5 C6 - - B5 A5 | B5 - - D6 - - - . |
-  G4 B4 D5 G5 - - F#5 G5 | A5 - B5 C6 - - B5 A5 | G5 - E5 D5 - - F#5 . | G5 - - - . . . . |`;
-const TITLE_ROOTS = ['G', 'C', 'C', 'D', 'G', 'D', 'C', 'G'];
+  . . . . . . . . | . . . . . . . . | . . . . . . . . | . . . . . . . . |
+  E4 - G4 A4 B4 - A4 G4 | Bb4 - A4 - G4 - E4 - | E4 - G4 A4 B4 - D5 - | E5^ - - - D5 - B4 - |`;
 
 function buildTitle(): TrackDef {
-  const rhythm: Part = [];
-  const bass: Part = [];
+  const riff = parsePart(TITLE_RIFF);
+  const rhythm = [...riff, ...riff.map((x) => (x ? { ...x } : null))];
   const drums: string[] = [];
-  TITLE_ROOTS.forEach((r, bar) => {
-    const root = rootMidi(r);
-    rhythm.push(n(root, 3, true), null, null, null, n(root), n(root), null, n(root));
-    for (let i = 0; i < 8; i++) bass.push(n(root - 12));
-    drums.push(...parseDrums(bar % 4 === 0 ? 'khc h sh h kh kh sh h' : 'kh h sh h kh kh sh o'));
-  });
+  for (let bar = 0; bar < 8; bar++) {
+    drums.push(...parseDrums(bar % 4 === 3 ? 'kh kh sh kh k s s s' : 'kh kh sh h kh kh sh h'));
+    if (bar % 4 === 0) drums[bar * 8] += 'c';
+  }
   return {
-    bpm: 132, spb: 2, loop: true, gated: false,
-    lead: parsePart(TITLE_LEAD), rhythm, bass, drums,
-    leadGain: 0.3, leadDrive: 11, leadGate: 0.92,
+    bpm: 150, spb: 2, loop: true, gated: false,
+    lead: parsePart(TITLE_LEAD), rhythm, bass: bassFrom(rhythm), drums,
+    leadGate: 0.98,
   };
 }
 
@@ -184,11 +198,12 @@ function buildTitle(): TrackDef {
 // Stingers
 // ---------------------------------------------------------------------------
 
-function stinger(bpm: number, lead: string, rhythm: string, bass: string, drums: string): TrackDef {
+function stinger(bpm: number, lead: string, rhythm: string, drums: string): TrackDef {
+  const r = parsePart(rhythm);
   return {
     bpm, spb: 2, loop: false, gated: false,
-    lead: parsePart(lead), rhythm: parsePart(rhythm), bass: parsePart(bass), drums: parseDrums(drums),
-    leadGain: 0.3, leadDrive: 11, leadGate: 0.92,
+    lead: parsePart(lead), rhythm: r, bass: bassFrom(r), drums: parseDrums(drums),
+    leadGate: 0.98,
   };
 }
 
@@ -198,25 +213,92 @@ const TRACKS: Record<MusicTrack, TrackDef> = {
   title: buildTitle(),
   main: MAIN,
   overdrive: buildOverdrive(MAIN),
-  roundStart: stinger(150,
-    'C5 E5 G5 C6 - . G5 C6 | - - - - - . . .',
-    'C3* - . . G2* - . . | C3* - - - - - - .',
-    'C2 . . . G1 . . . | C2 - - - - - - .',
-    'khc h sh h kh h s s | khc . . . . . . .'),
+  roundStart: stinger(160,
+    'E4 G4 A4 B4 - D5 E5^ - | - - - - - - - .',
+    'E2 E2 E2 E2 G2* - A2* - | E2* - - - - - - .',
+    'kc k k k ks . ks . | kc . . . . . . .'),
   roundClear: stinger(160,
-    'C5 D5 E5 G5 - E5 G5 A5 | C6 - - - - - . .',
-    'C3 . C3 . F2* - G2* - | C3* - - - - - - .',
-    'C2 . C2 . F1 - G1 - | C2 - - - - - - .',
-    'kh h sh h kc . kc . | khc . . . . . . .'),
-  gameOver: stinger(96,
-    'E5 - C5 - A4 - - . | F5 - D5 - B4 - - . | G4 A4 B4 D5 C5 - - - | - - - - . . . .',
-    'A2* - - - - - - . | G2* - - - - - - . | C3* - - - - - - - | - - - - . . . .',
-    'A1 - - - - - - . | G1 - - - - - - . | C2 - - - - - - - | - - - - . . . .',
-    'kc . . . s . . . | k . . . s . . . | k . s . k . s s | kc . . . . . . .'),
+    'G4 A4 B4 D5 - E5 G5 - | E5^ - - - - - - .',
+    'G2* - A2* - B2* - D3* - | E2* - - - - - - .',
+    'kc . kc . kc . kcs . | kc . . . . . . .'),
+  gameOver: stinger(90,
+    'B4 - A4 G4 - E4 - . | G4 - F#4 E4 - D4 - . | E4 - - - - - - - | - - - - - - . .',
+    'C3* - - - - - - . | D3* - - - - - - . | E2* - - - - - - - | - - - - - - . .',
+    'kc . . . s . . . | k . . . s . k k | kc . . . . . . . | . . . . . . . .'),
 };
 
 const trackLength = (t: TrackDef): number =>
   Math.max(t.lead.length, t.rhythm.length, t.bass.length, t.drums.length);
+
+/** Per-play signal chain: double-tracked rhythm hard L/R, centered lead with width. */
+interface Rig {
+  bus: GainNode;
+  rhythmL: GuitarAmp;
+  rhythmR: GuitarAmp;
+  lead: GuitarAmp;
+}
+
+function makeRig(ctx: BaseAudioContext, out: AudioNode): Rig {
+  const bus = ctx.createGain();
+  bus.connect(out);
+  return {
+    bus,
+    rhythmL: new GuitarAmp(ctx, bus, { pan: -0.9, level: 0.3, tone: 4800 }),
+    rhythmR: new GuitarAmp(ctx, bus, { pan: 0.9, level: 0.3, tone: 5100 }),
+    lead: new GuitarAmp(ctx, bus, { pan: 0, level: 0.3, drive: 1.3, tone: 4600, width: 0.35 }),
+  };
+}
+
+function scheduleStep(eng: AudioEngine, rig: Rig, tr: TrackDef, step: number, t: number, stepDur: number): void {
+  const at = <T>(arr: T[]): T | undefined =>
+    arr.length === 0 ? undefined : tr.loop ? arr[step % arr.length] : arr[step];
+
+  const lead = at(tr.lead);
+  if (lead) {
+    pluck(rig.lead, t, [lead.midi], lead.len * stepDur * tr.leadGate, {
+      vibrato: lead.len >= 2,
+      bendFrom: lead.bend ? 2 : 0,
+      level: 0.6,
+    });
+  }
+
+  const chord = at(tr.rhythm);
+  if (chord) {
+    const r = chord.midi;
+    const notes = chord.open ? [r, r + 7, r + 12] : [r, r + 7];
+    const dur = chord.len * stepDur * 0.97;
+    const o = { palmMute: !chord.open, level: 0.55 };
+    pluck(rig.rhythmL, t, notes, dur, { ...o, detune: -4 });
+    pluck(rig.rhythmR, t + 0.009, notes, dur, { ...o, detune: 5 });
+  }
+
+  const b = at(tr.bass);
+  if (b) playBass(eng, rig.bus, t, b.midi, b.len * stepDur * 0.85, 0.3);
+
+  const d = at(tr.drums);
+  if (d) {
+    if (d.includes('k')) kick(eng, rig.bus, t, tr.spb === 4 ? 0.6 : 0.75);
+    if (d.includes('s')) snare(eng, rig.bus, t, 0.5);
+    if (d.includes('h')) hat(eng, rig.bus, t, false, 0.07);
+    if (d.includes('o')) hat(eng, rig.bus, t, true, 0.08);
+    if (d.includes('c')) crash(eng, rig.bus, t, 0.16);
+  }
+}
+
+/** Testing aid: schedule `seconds` of a track from time 0 on the engine's current context. */
+export function renderTrack(eng: AudioEngine, name: MusicTrack, seconds: number): void {
+  const ctx = eng.ctx;
+  const out = eng.musicBus;
+  if (!ctx || !out) return;
+  const tr = TRACKS[name];
+  const rig = makeRig(ctx, out);
+  const len = trackLength(tr);
+  const stepDur = 60 / tr.bpm / tr.spb;
+  for (let step = 0, t = 0.05; t < seconds; step++, t += stepDur) {
+    if (!tr.loop && step >= len) break;
+    scheduleStep(eng, rig, tr, step % len, t, stepDur);
+  }
+}
 
 const LOOKAHEAD = 0.08;
 const TICK_MS = 25;
@@ -230,7 +312,7 @@ export class Music {
   private eng: AudioEngine;
   private track: TrackDef | null = null;
   private name: MusicTrack | null = null;
-  private bus: GainNode | null = null;
+  private rig: Rig | null = null;
   private step = 0;
   private length = 0;
   private nextTime = 0;
@@ -255,9 +337,7 @@ export class Music {
     const out = this.eng.musicBus;
     if (!ctx || !out) return;
     this.stop();
-    const bus = ctx.createGain();
-    bus.connect(out);
-    this.bus = bus;
+    this.rig = makeRig(ctx, out);
     this.track = TRACKS[name];
     this.name = name;
     this.length = trackLength(this.track);
@@ -271,13 +351,13 @@ export class Music {
     this.timer = null;
     this.track = null;
     this.name = null;
-    const bus = this.bus;
-    this.bus = null;
+    const rig = this.rig;
+    this.rig = null;
     const ctx = this.eng.ctx;
-    if (bus && ctx) {
+    if (rig && ctx) {
       // Silences notes already scheduled into the lookahead window.
-      bus.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
-      setTimeout(() => bus.disconnect(), 400);
+      rig.bus.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+      setTimeout(() => rig.bus.disconnect(), 400);
     }
   }
 
@@ -285,10 +365,10 @@ export class Music {
     this.timer = null;
     const ctx = this.eng.ctx;
     const tr = this.track;
-    const bus = this.bus;
-    if (!ctx || !tr || !bus) return;
+    const rig = this.rig;
+    if (!ctx || !tr || !rig) return;
 
-    if (ctx.state === 'running' && !(tr.gated && !this.walking)) {
+    if (this.eng.ready && !(tr.gated && !this.walking)) {
       // Resume after a hold, or skip ahead after timer throttling instead of bursting.
       if (this.held || this.nextTime < ctx.currentTime - 0.05) {
         this.nextTime = ctx.currentTime + 0.02;
@@ -296,14 +376,14 @@ export class Music {
       }
       const stepDur = 60 / tr.bpm / tr.spb;
       while (this.nextTime < ctx.currentTime + LOOKAHEAD) {
-        this.scheduleStep(tr, bus, this.step, this.nextTime, stepDur);
+        scheduleStep(this.eng, rig, tr, this.step, this.nextTime, stepDur);
         this.nextTime += stepDur;
         this.step++;
         if (this.step >= this.length) {
           if (tr.loop) {
             this.step = 0;
           } else {
-            this.finish(bus);
+            this.finish(rig);
             return;
           }
         }
@@ -315,46 +395,10 @@ export class Music {
   };
 
   /** Stinger done: drop the sequencer but let the last notes ring out. */
-  private finish(bus: GainNode): void {
+  private finish(rig: Rig): void {
     this.track = null;
     this.name = null;
-    this.bus = null;
-    setTimeout(() => bus.disconnect(), 4000);
-  }
-
-  private scheduleStep(tr: TrackDef, bus: GainNode, step: number, t: number, stepDur: number): void {
-    const at = <T>(arr: T[]): T | undefined =>
-      arr.length === 0 ? undefined : tr.loop ? arr[step % arr.length] : arr[step];
-
-    const lead = at(tr.lead);
-    if (lead) {
-      playGuitar(this.eng, bus, t, [lead.midi], lead.len * stepDur * tr.leadGate, {
-        gain: tr.leadGain,
-        drive: tr.leadDrive,
-        vibrato: lead.len >= 2,
-        tone: 5000,
-      });
-    }
-
-    const chord = at(tr.rhythm);
-    if (chord) {
-      const r = chord.midi;
-      playGuitar(this.eng, bus, t, [r, r + 7, r + 12], chord.len * stepDur * 0.95, {
-        palmMute: !chord.open,
-        gain: chord.open ? 0.2 : 0.24,
-      });
-    }
-
-    const b = at(tr.bass);
-    if (b) playBass(this.eng, bus, t, b.midi, b.len * stepDur * 0.9, 0.42);
-
-    const d = at(tr.drums);
-    if (d) {
-      if (d.includes('k')) kick(this.eng, bus, t, 0.85);
-      if (d.includes('s')) snare(this.eng, bus, t, 0.45);
-      if (d.includes('h')) hat(this.eng, bus, t, false, 0.12);
-      if (d.includes('o')) hat(this.eng, bus, t, true, 0.12);
-      if (d.includes('c')) crash(this.eng, bus, t, 0.2);
-    }
+    this.rig = null;
+    setTimeout(() => rig.bus.disconnect(), 4000);
   }
 }
