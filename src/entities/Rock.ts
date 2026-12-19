@@ -1,4 +1,4 @@
-import { CELL, FIELD_H } from '../core/constants';
+import { CELL, FIELD_H, MARGIN } from '../core/constants';
 import type { GameCtx } from '../core/types';
 import type { Enemy } from './Enemy';
 import { Entity } from './Entity';
@@ -59,7 +59,21 @@ export class Rock extends Entity {
 
   private supported(ctx: GameCtx): boolean {
     if (this.y + CELL >= FIELD_H) return true;
-    return ctx.dirt.openAcross(this.x, this.y + CELL) < 3;
+    return !this.openBelow(ctx, this.y + CELL);
+  }
+
+  /**
+   * Is there tunnel for the rock's bottom edge to sink into at pixel row `py`?
+   * Tunnels keep a thin dirt strip along their edges, so a strip row defers to
+   * the tunnel interior it borders: the one above if the rock is already in
+   * that tunnel, otherwise the one just below.
+   */
+  private openBelow(ctx: GameCtx, py: number): boolean {
+    const off = py % CELL;
+    let row = py;
+    if (off >= CELL - MARGIN) row = py - off + CELL - MARGIN - 1;
+    else if (off < MARGIN) row = py - off + MARGIN;
+    return ctx.dirt.openAcross(this.x, row) >= 5;
   }
 
   private playerUnder(ctx: GameCtx): boolean {
@@ -71,7 +85,7 @@ export class Rock extends Entity {
   private canFall(ctx: GameCtx): boolean {
     const bottom = this.y + 1 + CELL;
     if (bottom > FIELD_H) return false;
-    if (ctx.dirt.openAcross(this.x, bottom - 1) < 3) return false;
+    if (!this.openBelow(ctx, bottom - 1)) return false;
     return !ctx.rockBlocks(this.x, this.y + 1, this);
   }
 
@@ -100,8 +114,7 @@ export class Rock extends Entity {
     }
     const p = ctx.player;
     if (p.state === 'alive' && Math.abs(p.x - this.x) < 11 && p.y < this.y + CELL - 3 && p.y + CELL > this.y + 6) {
-      this.crushedPlayer = true;
-      ctx.killPlayer('rock');
+      this.crushedPlayer = ctx.killPlayer('rock');
     }
     if (this.crushedPlayer && p.state === 'dying') {
       p.x = this.x;

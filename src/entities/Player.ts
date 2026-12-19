@@ -11,6 +11,7 @@ import {
   perpendicular,
   type Dir,
 } from '../core/constants';
+import { SPEEDUP_FACTOR } from '../core/Cheats';
 import type { Input } from '../core/Input';
 import type { DeathCause, GameCtx } from '../core/types';
 import { Entity } from './Entity';
@@ -83,7 +84,7 @@ export class Player extends Entity {
       this.acc = 0;
       return;
     }
-    this.acc += PLAYER_SPEED;
+    this.acc += PLAYER_SPEED * (ctx.cheats.speedup ? SPEEDUP_FACTOR : 1);
     while (this.acc >= 1) {
       this.acc -= 1;
       if (!this.stepOnce(ctx, want)) {

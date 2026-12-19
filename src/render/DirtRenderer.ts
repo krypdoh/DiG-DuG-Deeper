@@ -3,8 +3,13 @@ import { CELL, COLS, DIRT_TOP_ROW, ROWS, SUB } from '../core/constants';
 import { DirtGrid, SH, SW } from '../world/DirtGrid';
 import { shade, unitBox } from './VoxelModel';
 
-const LAYERS = 3;
+const LAYERS = 2;
 const VOX = SUB / CELL;
+/** Slab thickness in world units, split across LAYERS. */
+const DEPTH = 0.75;
+const ZVOX = DEPTH / LAYERS;
+/** Sub-blocks per 4px, so stratum waves keep their pixel size at any SUB. */
+const K = 4 / SUB;
 const TOP_SY = (DIRT_TOP_ROW * CELL) / SUB;
 const DIRT_SH = SH - TOP_SY;
 
@@ -62,13 +67,13 @@ export class DirtRenderer {
       new THREE.PlaneGeometry(COLS, ROWS - DIRT_TOP_ROW),
       new THREE.MeshLambertMaterial({ map: this.backTex }),
     );
-    this.back.position.set(0, -DIRT_TOP_ROW / 2, -(LAYERS * VOX) / 2 - 0.01);
+    this.back.position.set(0, -DIRT_TOP_ROW / 2, -DEPTH / 2 - 0.01);
     this.back.receiveShadow = true;
     this.group.add(this.back);
 
     // Bedrock lip under the field.
     const bed = new THREE.Mesh(
-      new THREE.BoxGeometry(COLS + 0.5, 0.35, LAYERS * VOX + 0.2),
+      new THREE.BoxGeometry(COLS + 0.5, 0.35, DEPTH + 0.2),
       new THREE.MeshLambertMaterial({ color: 0x2a2228 }),
     );
     bed.position.set(0, -ROWS / 2 - 0.175, 0);
@@ -78,9 +83,10 @@ export class DirtRenderer {
 
   private stratumAt(sx: number, sy: number): number {
     let s = 0;
+    const x = sx / K;
     for (let k = 1; k <= 3; k++) {
-      const wave = Math.round(Math.sin(sx * 0.45 + k * 1.9) * 1.1 + Math.sin(sx * 0.17 + k) * 0.8);
-      if (sy >= TOP_SY + 16 * k + wave) s = k;
+      const wave = Math.round((Math.sin(x * 0.45 + k * 1.9) * 1.1 + Math.sin(x * 0.17 + k) * 0.8) * K);
+      if (sy >= TOP_SY + 16 * K * k + wave) s = k;
     }
     return s;
   }
@@ -95,12 +101,12 @@ export class DirtRenderer {
         const s = this.stratumAt(sx, sy);
         this.stratumOfSub[sy * SW + sx] = s;
         const base = this.colors[s];
-        const r = hash(sx, sy, round);
+        const r = hash(Math.floor(sx / K), Math.floor(sy / K), round);
         let c = shade(base, 0.9 + r * 0.2);
         if (r > 0.955) c = shade(base, 0.62);
         else if (r < 0.03) c = shade(base, 1.25);
         const dy = sy - TOP_SY;
-        if (dy === 0 || (dy === 1 && hash(sx, 7, round) > 0.55)) c = shade(GRASS, 0.9 + r * 0.25);
+        if (dy < K || (dy < 2 * K && hash(Math.floor(sx / K), 7, round) > 0.55)) c = shade(GRASS, 0.9 + r * 0.25);
         for (let l = 0; l < LAYERS; l++) {
           const i = this.index(sx, sy, l);
           const lc = l === LAYERS - 1 ? c : shade(c, 0.82 + hash(sx, sy, l) * 0.12);
@@ -129,11 +135,11 @@ export class DirtRenderer {
       const i = this.index(sx, sy, l);
       if (open) this.mesh.setMatrixAt(i, this.zero);
       else {
-        this.m.makeScale(VOX, VOX, VOX);
+        this.m.makeScale(VOX, VOX, ZVOX);
         this.m.setPosition(
           (sx * SUB + SUB / 2) / CELL - COLS / 2,
           ROWS / 2 - (sy * SUB + SUB / 2) / CELL,
-          (l - (LAYERS - 1) / 2) * VOX,
+          (l - (LAYERS - 1) / 2) * ZVOX,
         );
         this.mesh.setMatrixAt(i, this.m);
       }

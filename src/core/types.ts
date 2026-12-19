@@ -3,6 +3,7 @@ import type { Player } from '../entities/Player';
 import type { Enemy } from '../entities/Enemy';
 import type { Rock } from '../entities/Rock';
 import type { SfxName } from './sound';
+import type { Cheats } from './Cheats';
 
 /** Render-side effects the simulation can trigger. Positions are logical pixels. */
 export interface Effects {
@@ -26,9 +27,11 @@ export interface GameCtx {
   readonly tick: number;
   readonly overdrive: number;
   readonly fx: Effects;
+  readonly cheats: Readonly<Cheats>;
   sfx(name: SfxName): void;
   rockBlocks(x: number, y: number, self?: Rock): boolean;
-  killPlayer(cause: DeathCause): void;
+  /** Returns false if the hero couldn't die right now (already dying, invulnerable...). */
+  killPlayer(cause: DeathCause): boolean;
   enemyPopped(e: Enemy, horizontal: boolean): void;
   rockLanded(r: Rock, crushed: Enemy[]): void;
   activeEnemyCount(): number;

@@ -122,6 +122,43 @@ canvas.px {
   border: 3px solid #2a2f5a;
   box-shadow: 0 0 0 3px #05060f, 0 0 24px rgba(95, 224, 255, 0.25);
 }
+.cheats {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 22px 26px;
+  background: rgba(5, 6, 15, 0.92);
+  border: 3px solid #ff3cc8;
+  box-shadow: 0 0 0 3px #05060f, 0 0 28px rgba(255, 60, 200, 0.35);
+  pointer-events: auto;
+  z-index: 5;
+}
+.cheats.on {
+  display: flex;
+}
+.cheats > canvas {
+  align-self: center;
+  margin-bottom: 6px;
+}
+.cheat-opt {
+  display: flex;
+  justify-content: center;
+  padding: 10px 14px;
+  background: #10132a;
+  border: 2px solid #2a2f5a;
+  cursor: pointer;
+}
+.cheat-opt:hover {
+  border-color: #5fe0ff;
+}
+.cheat-close {
+  margin-top: 6px;
+}
 .scores-title {
   margin-bottom: 6px;
 }

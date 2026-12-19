@@ -16,6 +16,8 @@ import {
 } from './constants';
 import type { Input } from './Input';
 import { HighScores } from './HighScores';
+import { anyCheat, loadCheats, saveCheats, type CheatName } from './Cheats';
+import { CheatMenu } from '../ui/CheatMenu';
 import { audio, type SfxName } from './sound';
 import type { DeathCause, Effects, GameCtx, GameMode } from './types';
 import { DirtGrid } from '../world/DirtGrid';
@@ -41,6 +43,9 @@ const TITLE_TICKS = 600;
 const ATTRACT_SCORES_TICKS = 420;
 const RESULT_SCORES_TICKS = 600;
 const ENTRY_TIMEOUT_TICKS = 60 * 45;
+const MOON_CLICKS = 10;
+/** Longest pause (ms) between moon clicks that still counts as "in a row". */
+const MOON_CLICK_GAP = 1500;
 
 /** Owns the simulation, the state machine (Title, Ready, Playing, Dying, RoundClear, GameOver) and scoring. */
 export class Game implements GameCtx, SceneState {
@@ -54,8 +59,14 @@ export class Game implements GameCtx, SceneState {
   tick = 0;
   overdrive = 0;
   readonly fx: Effects;
+  readonly cheats = loadCheats();
 
   private score = 0;
+  /** A cheat was on at some point this game: no high score entry. */
+  private cheated = false;
+  private moonClicks = 0;
+  private lastMoonClick = 0;
+  private readonly cheatMenu: CheatMenu;
   private hi = 0;
   private lives = 3;
   private nextLife = EXTRA_LIFE_AT;
@@ -92,7 +103,39 @@ export class Game implements GameCtx, SceneState {
     this.input.onAnyKey = () => void audio.unlock();
     // The audio module persists mute under this key; it exposes no getter.
     this.hud.setMuted(localStorage.getItem('dd_muted') === '1');
+    this.cheatMenu = new CheatMenu(
+      hudParent,
+      this.cheats,
+      (name) => this.toggleCheat(name),
+      () => this.cheatMenu.setOpen(false),
+    );
+    canvas.addEventListener('pointerdown', (ev) => this.onMoonClick(ev.clientX, ev.clientY));
     this.enterTitle();
+  }
+
+  // ---- cheats ----
+  private onMoonClick(x: number, y: number): void {
+    if (!this.renderer.hitsMoon(x, y)) {
+      this.moonClicks = 0;
+      return;
+    }
+    const now = performance.now();
+    if (now - this.lastMoonClick > MOON_CLICK_GAP) this.moonClicks = 0;
+    this.lastMoonClick = now;
+    if (++this.moonClicks < MOON_CLICKS) return;
+    this.moonClicks = 0;
+    this.cheatMenu.setOpen(!this.cheatMenu.open);
+    if (this.cheatMenu.open) {
+      this.setWalking(false);
+      audio.sfx('powerup');
+    }
+  }
+
+  private toggleCheat(name: CheatName): void {
+    this.cheats[name] = !this.cheats[name];
+    saveCheats(this.cheats);
+    this.cheatMenu.refresh();
+    audio.sfx(this.cheats[name] ? 'extraLife' : 'inflate');
   }
 
   // ---- GameCtx ----
@@ -107,8 +150,8 @@ export class Game implements GameCtx, SceneState {
     return false;
   }
 
-  killPlayer(cause: DeathCause): void {
-    if (this.player.state !== 'alive' || this.mode !== 'playing') return;
+  killPlayer(cause: DeathCause): boolean {
+    if (this.player.state !== 'alive' || this.mode !== 'playing' || this.cheats.invulnerable) return false;
     this.player.die(cause);
     this.setMode('dying');
     this.overdrive = 0;
@@ -116,6 +159,7 @@ export class Game implements GameCtx, SceneState {
     audio.stopMusic();
     audio.sfx('death');
     this.fx.shake(0.25);
+    return true;
   }
 
   activeEnemyCount(): number {
@@ -180,6 +224,7 @@ export class Game implements GameCtx, SceneState {
 
   private newGame(): void {
     this.score = 0;
+    this.cheated = false;
     this.lives = 3;
     this.nextLife = EXTRA_LIFE_AT;
     this.round = 1;
@@ -251,7 +296,7 @@ export class Game implements GameCtx, SceneState {
         audio.stopMusic();
       } else audio.playMusic(this.overdrive > 0 ? 'overdrive' : 'main');
     }
-    if (this.paused) {
+    if (this.paused || this.cheatMenu.open) {
       input.consume();
       return;
     }
@@ -285,7 +330,7 @@ export class Game implements GameCtx, SceneState {
           this.fx.shards(this.player.cx, this.player.cy, HERO_SHARDS, 50, 1.2);
         }
         if (this.modeT >= 160) {
-          this.lives--;
+          if (!this.cheats.unlimitedLives) this.lives--;
           if (this.lives <= 0) {
             this.setMode('gameOver');
             this.player.state = 'hidden';
@@ -301,7 +346,7 @@ export class Game implements GameCtx, SceneState {
         break;
       case 'gameOver':
         if (this.modeT >= 240 || (this.modeT > 90 && input.pressed('Enter'))) {
-          if (this.highScores.qualifies(this.score)) this.beginEntry();
+          if (!this.cheated && this.highScores.qualifies(this.score)) this.beginEntry();
           else this.showScoreTable(-1);
         }
         break;
@@ -393,13 +438,14 @@ export class Game implements GameCtx, SceneState {
       return;
     }
     this.roundT++;
+    if (anyCheat(this.cheats)) this.cheated = true;
     const p = this.player;
     p.update(this, this.input);
     this.setWalking(p.walking);
 
     for (const e of this.enemies) e.update(this);
     const active = this.enemies.filter((e) => e.active);
-    if (active.length === 1 && this.roundT > 180) active[0].startFlee();
+    if (active.length === 1 && this.roundT > 180) active[0].startFlee(this);
     for (const r of this.rocks) r.update(this);
 
     if (p.state === 'alive') {
@@ -477,6 +523,7 @@ export class Game implements GameCtx, SceneState {
     hud.setLives(this.mode === 'title' ? 2 : Math.max(0, this.lives - 1));
     hud.setCombo(this.combo, this.mode === 'playing' && this.tick - this.lastPopTick < COMBO_WINDOW);
     hud.setOverdrive(this.overdrive / OVERDRIVE_TICKS);
+    hud.setCheats(anyCheat(this.cheats));
     hud.showTitle(this.mode === 'title');
     const flash = Math.floor(this.tick / 10) % 2 === 0;
     hud.showScores(this.mode === 'scores' ? this.highScores.entries : null, this.lastRank, flash);

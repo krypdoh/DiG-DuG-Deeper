@@ -74,10 +74,9 @@ export function generateLevel(round: number, dirt: DirtGrid): LevelLayout {
       const cells = cellsOf(t);
       if (cells.some(([x, y]) => blocked[y * COLS + x])) continue;
       tunnels.push(t);
-      for (const [x, y] of cells) {
-        mark(x, y, 1);
-        dirt.carveCell(x, y);
-      }
+      for (const [x, y] of cells) mark(x, y, 1);
+      const [lc, lr] = cells[cells.length - 1];
+      dirt.carveRun(c, r, lc, lr);
       const mid = cells[Math.floor(len / 2)];
       enemies.push({
         kind,

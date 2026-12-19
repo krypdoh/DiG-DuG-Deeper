@@ -53,6 +53,7 @@ export class Renderer implements Effects {
   private slowFrames = 0;
   private sampledFrames = 0;
   private flowerRound = -1;
+  private moon: THREE.Object3D | null = null;
   private shakeAmt = 0;
   private frame = 0;
 
@@ -144,7 +145,23 @@ export class Renderer implements Effects {
     moon.castShadow = false;
     moon.position.set(-10.5, 8.6, -6);
     this.scene.add(moon);
+    this.moon = moon;
     return stars;
+  }
+
+  /** Is the screen point (client px) on the moon? Generous, since it's small. */
+  hitsMoon(clientX: number, clientY: number): boolean {
+    if (!this.moon) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const toScreen = (v: THREE.Vector3): [number, number] => {
+      v.project(this.camera);
+      return [rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height];
+    };
+    const c = this.moon.position.clone();
+    const [mx, my] = toScreen(c.clone());
+    const [ex] = toScreen(c.add(new THREE.Vector3(1, 0, 0)));
+    const radius = Math.max(18, Math.abs(ex - mx) * 1.1);
+    return Math.hypot(clientX - mx, clientY - my) <= radius;
   }
 
   private buildLogo(): void {

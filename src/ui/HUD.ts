@@ -64,6 +64,7 @@ export class HUD {
   private readonly odWrap: HTMLDivElement;
   private readonly odBar: HTMLDivElement;
   private readonly mute: PixelLabel;
+  private readonly cheats: PixelLabel;
   private readonly msg1: PixelLabel;
   private readonly msg2: PixelLabel;
   private readonly title: HTMLDivElement;
@@ -98,6 +99,9 @@ export class HUD {
     const track = div(this.odWrap, 'od-track');
     this.odBar = div(track, 'od-bar');
     this.mute = new PixelLabel(right, '#8890a8', 2, 'gap');
+    this.cheats = new PixelLabel(right, PINK, 2);
+    this.cheats.set('CHEATS ON');
+    this.setCheats(false);
 
     const center = div(this.root, 'center');
     this.msg1 = new PixelLabel(center, CYAN, 5);
@@ -174,6 +178,9 @@ export class HUD {
   }
   setMuted(m: boolean): void {
     this.mute.set(m ? 'SOUND OFF (M)' : 'SOUND ON (M)');
+  }
+  setCheats(on: boolean): void {
+    this.cheats.el.style.display = on ? 'block' : 'none';
   }
   message(line1: string | null, line2: string | null = null, color1 = CYAN): void {
     this.msg1.el.style.display = line1 ? 'block' : 'none';

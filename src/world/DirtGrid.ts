@@ -1,14 +1,14 @@
-import { CELL, COLS, DIRT_TOP_ROW, FIELD_H, FIELD_W, ROWS, SUB } from '../core/constants';
+import { CELL, COLS, DIRT_TOP_ROW, FIELD_H, FIELD_W, MARGIN, ROWS, SUB } from '../core/constants';
 
 export const SW = (COLS * CELL) / SUB;
 export const SH = (ROWS * CELL) / SUB;
 const SKY_SUB_ROWS = (DIRT_TOP_ROW * CELL) / SUB;
-/** Minimum overlap (px) for a sub-block to count as touched by a 16x16 box. */
-const TOUCH = 2;
 
 /**
- * The diggable field at sub-cell resolution (4px blocks). The sky rows are
- * always open. Renderers read `dirty` to know which blocks changed.
+ * The diggable field at sub-cell resolution (2px blocks). The sky rows are
+ * always open. A 16x16 box only digs/needs its inner area (MARGIN in from each
+ * edge), so tunnels in neighbouring lanes stay separated by a thin dirt strip.
+ * Renderers read `dirty` to know which blocks changed.
  */
 export class DirtGrid {
   readonly open = new Uint8Array(SW * SH);
@@ -36,9 +36,7 @@ export class DirtGrid {
   }
 
   private subRange(p: number): [number, number] {
-    const a = Math.ceil((p - SUB + TOUCH) / SUB);
-    const b = Math.floor((p + CELL - TOUCH) / SUB);
-    return [a, b];
+    return [Math.floor((p + MARGIN) / SUB), Math.floor((p + CELL - MARGIN - 1) / SUB)];
   }
 
   /** Carve the blocks touched by a 16x16 box; returns how many were newly opened. */
@@ -61,18 +59,12 @@ export class DirtGrid {
     return n;
   }
 
-  carveCell(c: number, r: number): void {
-    this.carveBox(c * CELL, r * CELL);
-    // carveBox leaves no gaps for aligned boxes, but be explicit for edges.
-    for (let sy = (r * CELL) / SUB; sy < ((r + 1) * CELL) / SUB; sy++) {
-      for (let sx = (c * CELL) / SUB; sx < ((c + 1) * CELL) / SUB; sx++) {
-        const i = sy * SW + sx;
-        if (this.open[i] === 0) {
-          this.open[i] = 1;
-          this.dirty.push(i);
-        }
-      }
-    }
+  /** Dig a straight tunnel from cell (c0,r0) to (c1,r1) as one continuous run. */
+  carveRun(c0: number, r0: number, c1: number, r1: number): void {
+    const n = Math.max(Math.abs(c1 - c0), Math.abs(r1 - r0)) * CELL;
+    const dx = Math.sign(c1 - c0);
+    const dy = Math.sign(r1 - r0);
+    for (let i = 0; i <= n; i++) this.carveBox(c0 * CELL + dx * i, r0 * CELL + dy * i);
   }
 
   /** True if a 16x16 box at (x,y) is entirely in open space and inside the playfield. */

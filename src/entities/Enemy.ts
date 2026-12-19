@@ -33,8 +33,6 @@ export class Enemy extends Entity {
   /** Set when hit while the harpoon pointed horizontally (Fygar bonus). */
   pumpedHoriz = false;
   crushedBy: Rock | null = null;
-  /** True while a fleeing enemy is passing through dirt. */
-  phasing = false;
   readonly spawnX: number;
   readonly spawnY: number;
   readonly spawnDir: Dir;
@@ -73,7 +71,6 @@ export class Enemy extends Entity {
     this.stage = 0;
     this.isHooked = false;
     this.crushedBy = null;
-    this.phasing = false;
     this.resetGhostTimer(round, true);
   }
 
@@ -91,11 +88,10 @@ export class Enemy extends Entity {
       case 'roam':
       case 'charge':
       case 'fire':
+      case 'flee':
         return true;
       case 'inflated':
         return this.stage < 4;
-      case 'flee':
-        return !this.phasing;
       case 'ghost':
         // Drawn as a full body whenever it isn't inside dirt, so it must be hittable then.
         return !this.inDirt;
@@ -105,11 +101,11 @@ export class Enemy extends Entity {
   }
   /** Touching it kills the hero. */
   get dangerous(): boolean {
-    return this.state === 'roam' || this.state === 'charge' || this.state === 'fire' || (this.state === 'flee' && !this.phasing);
+    return this.state === 'roam' || this.state === 'charge' || this.state === 'fire' || this.state === 'flee';
   }
   /** Eyes-only rendering: only while actually inside dirt. */
   get ghostVisual(): boolean {
-    return (this.state === 'ghost' && this.inDirt) || (this.state === 'flee' && this.phasing);
+    return this.state === 'ghost' && this.inDirt;
   }
 
   speed(ctx: GameCtx): number {
@@ -131,7 +127,7 @@ export class Enemy extends Entity {
     if (this.state === 'dead' || this.state === 'crushed' || this.state === 'escaped') return;
     if (this.state !== 'inflated') {
       // A ghost may be off the tunnel grid; let it keep ghosting after deflating.
-      this.resume = this.fleeing ? 'flee' : this.state === 'ghost' ? 'ghost' : 'roam';
+      this.resume = this.state === 'ghost' ? 'ghost' : this.fleeing ? 'flee' : 'roam';
       this.onInterrupted();
       this.state = 'inflated';
     }
@@ -154,13 +150,16 @@ export class Enemy extends Entity {
     this.isHooked = false;
   }
 
-  startFlee(): void {
+  startFlee(ctx: GameCtx): void {
     if (this.fleeing) return;
     this.fleeing = true;
-    if (this.state === 'roam' || this.state === 'ghost' || this.state === 'charge' || this.state === 'fire') {
+    if (this.state === 'roam' || this.state === 'charge' || this.state === 'fire') {
       this.onInterrupted();
       this.state = 'flee';
-    } else if (this.state === 'inflated') this.resume = 'flee';
+    } else if (this.state === 'ghost') {
+      // Stay a ghost, but now head for the surface instead of the hero.
+      this.retarget(ctx);
+    } else if (this.state === 'inflated' && this.resume !== 'ghost') this.resume = 'flee';
   }
 
   update(ctx: GameCtx): void {
@@ -276,32 +275,80 @@ export class Enemy extends Entity {
     this.ghostTravel = 0;
     this.seenDirt = false;
     this.inDirt = false;
-    this.origin = this.floodCells(ctx, Math.round(this.x / CELL), Math.round(this.y / CELL));
+    this.origin = this.explore(ctx, Math.round(this.x / CELL), Math.round(this.y / CELL), () => 0).seen;
     this.retarget(ctx);
   }
 
-  private floodCells(ctx: GameCtx, c0: number, r0: number): Set<number> {
-    const seen = new Set<number>();
-    const stack: [number, number][] = [[c0, r0]];
-    while (stack.length) {
-      const [c, r] = stack.pop()!;
-      const k = r * COLS + c;
-      if (c < 0 || c >= COLS || r < 1 || r >= ROWS || seen.has(k) || !ctx.dirt.cellOpen(c, r)) continue;
-      seen.add(k);
-      stack.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
+  /**
+   * Breadth-first walk of the tunnel network from cell (c0,r0). Two cells only
+   * connect if the dirt strip between them has been dug through. Returns the
+   * visited cells, the lowest `score` reachable, and the first step toward it
+   * (null when no reachable cell beats the start).
+   */
+  private explore(
+    ctx: GameCtx,
+    c0: number,
+    r0: number,
+    score: (c: number, r: number) => number,
+  ): { seen: Set<number>; best: number; dir: Dir | null } {
+    const first = new Map<number, Dir | null>();
+    const k0 = r0 * COLS + c0;
+    first.set(k0, null);
+    const queue = [k0];
+    let best = score(c0, r0);
+    let dir: Dir | null = null;
+    for (let qi = 0; qi < queue.length; qi++) {
+      const k = queue[qi];
+      const c = k % COLS;
+      const r = (k - c) / COLS;
+      const s = score(c, r);
+      if (s < best) {
+        best = s;
+        dir = first.get(k) ?? null;
+      }
+      for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) {
+        const nc = c + DX[d];
+        const nr = r + DY[d];
+        const nk = nr * COLS + nc;
+        if (nc < 0 || nc >= COLS || nr < 1 || nr >= ROWS || first.has(nk)) continue;
+        if (!this.openCell(ctx, nc * CELL, nr * CELL)) continue;
+        if (!this.openCell(ctx, c * CELL + DX[d] * (CELL / 2), r * CELL + DY[d] * (CELL / 2))) continue;
+        first.set(nk, first.get(k) ?? d);
+        queue.push(nk);
+      }
     }
-    return seen;
+    return { seen: new Set(first.keys()), best, dir };
   }
 
   /** A cell the ghost may rematerialize into. */
   private landable(ctx: GameCtx, x: number, y: number): boolean {
     if (!this.openCell(ctx, x, y)) return false;
-    if (this.seenDirt) return true;
-    return !this.origin.has(Math.round(y / CELL) * COLS + Math.round(x / CELL));
+    const c = Math.round(x / CELL);
+    const r = Math.round(y / CELL);
+    if (!this.seenDirt && this.origin.has(r * COLS + c)) return false;
+    return this.leadsOn(ctx, c, r);
   }
 
-  /** Aim at the hero's tunnel: his current cell (he always stands in open ground). */
+  /**
+   * Only drop out of ghost mode into a tunnel that actually goes where the
+   * ghost wants: up toward the surface when fleeing, otherwise toward the hero.
+   */
+  private leadsOn(ctx: GameCtx, c: number, r: number): boolean {
+    if (this.fleeing) return r <= 1 || this.explore(ctx, c, r, (_, rr) => rr).best < r;
+    const gx = this.gtx;
+    const gy = this.gty;
+    const dist = (cc: number, rr: number): number => Math.hypot(cc * CELL - gx, rr * CELL - gy);
+    const { best } = this.explore(ctx, c, r, dist);
+    return best === 0 || best <= dist(c, r) - CELL * 1.5;
+  }
+
+  /** Aim at the hero's tunnel (his current cell), or straight up when fleeing. */
   private retarget(ctx: GameCtx): void {
+    if (this.fleeing) {
+      this.gtx = Math.round(this.x / CELL) * CELL;
+      this.gty = CELL;
+      return;
+    }
     const p = ctx.player;
     let tx = Math.round(p.x / CELL) * CELL;
     let ty = Math.round(p.y / CELL) * CELL;
@@ -368,7 +415,7 @@ export class Enemy extends Entity {
     }
     // Vertical tunnel lane: snap x onto the column, keep y.
     if (offX <= SNAP && this.landable(ctx, cx, ry)) {
-      this.materialize(ctx, cx, ry, p.y >= ry ? DOWN : UP);
+      this.materialize(ctx, cx, ry, p.y >= ry && !this.fleeing ? DOWN : UP);
       return true;
     }
     return false;
@@ -377,7 +424,7 @@ export class Enemy extends Entity {
   private ghostMove(ctx: GameCtx): void {
     this.ghostTravel++;
     if (this.ghostTravel % 20 === 0) this.retarget(ctx);
-    const s = this.speed(ctx) * 0.65;
+    const s = this.speed(ctx) * (this.fleeing ? 0.85 : 0.65);
     const dx = this.gtx - this.x;
     const dy = this.gty - this.y;
     const d = Math.hypot(dx, dy);
@@ -399,26 +446,41 @@ export class Enemy extends Entity {
     }
   }
 
-  /** Last enemy standing: head up to the surface, then run off the left edge. */
+  /**
+   * Last enemy standing: follow tunnels up toward the surface, ghost straight
+   * up through dirt where the tunnels stop leading up, then run off the left edge.
+   */
   private flee(ctx: GameCtx): void {
     const s = this.speed(ctx);
-    if (this.y > CELL) {
-      const tx = Math.round(this.x / CELL) * CELL;
-      if (Math.abs(tx - this.x) > 0.01) {
-        const step = Math.sign(tx - this.x) * Math.min(s, Math.abs(tx - this.x));
-        this.x += step;
-        this.facingRight = step > 0;
-      } else {
-        this.x = tx;
-        this.y = Math.max(CELL, this.y - s);
-      }
-    } else {
+    if (this.y <= CELL) {
       this.y = CELL;
       this.x -= s;
       this.facingRight = false;
       if (this.x <= -CELL) this.state = 'escaped';
+      return;
     }
-    const bx = Math.max(0, this.x);
-    this.phasing = !ctx.dirt.passable(Math.round(bx), Math.round(this.y)) && this.y > CELL;
+    this.acc += s;
+    while (this.acc >= 1) {
+      this.acc -= 1;
+      if (this.x % CELL === 0 && this.y % CELL === 0) {
+        const c = this.x / CELL;
+        const r = this.y / CELL;
+        const { dir } = this.explore(ctx, c, r, (cc, rr) => rr * COLS + Math.abs(cc - c));
+        if (dir === null) {
+          this.becomeGhost(ctx);
+          return;
+        }
+        this.dir = dir;
+      }
+      if (!this.canMove(ctx, this.dir)) {
+        this.dir = opposite(this.dir);
+        if (!this.canMove(ctx, this.dir)) {
+          this.becomeGhost(ctx);
+          return;
+        }
+      }
+      this.stepDir(this.dir);
+      if (this.y <= CELL) return;
+    }
   }
 }
