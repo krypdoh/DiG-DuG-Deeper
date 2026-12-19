@@ -17,6 +17,15 @@ export class Rock extends Entity {
   private vy = 0;
   private fallAcc = 0;
 
+  constructor(
+    x: number,
+    y: number,
+    /** Which of the boulder models to draw. */
+    readonly shape = 0,
+  ) {
+    super(x, y);
+  }
+
   get solid(): boolean {
     return this.state !== 'gone';
   }

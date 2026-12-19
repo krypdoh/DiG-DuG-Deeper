@@ -7,7 +7,7 @@ const CHARGE_TICKS = 40;
 const FIRE_TICKS = 56;
 export const FIRE_MAX = 48;
 
-/** Green dragon: roams like a Pooka but breathes fire horizontally, straight through dirt. */
+/** Green dragon: roams like a Pooka but breathes fire horizontally, through thin walls but not solid dirt. */
 export class Fygar extends Enemy {
   fireLen = 0;
   prevFireLen = 0;
@@ -62,7 +62,12 @@ export class Fygar extends Enemy {
       }
     } else if (this.state === 'fire') {
       this.fireT++;
-      this.fireLen = Math.min(FIRE_MAX, this.fireLen + 2.1);
+      // Flames lick through thin strips but stop dead at solid dirt.
+      const fy = Math.round(this.y) + 8;
+      const limit = this.facingRight
+        ? ctx.dirt.reach(Math.round(this.x) + 14, fy, 1, 0, FIRE_MAX)
+        : ctx.dirt.reach(Math.round(this.x) + 1, fy, -1, 0, FIRE_MAX);
+      this.fireLen = Math.min(limit, this.fireLen + 2.1);
       const f = this.fireRect();
       if (f && p.state === 'alive') {
         if (f.x0 < p.x + 13 && f.x1 > p.x + 3 && f.y0 < p.y + 13 && f.y1 > p.y + 3) ctx.killPlayer('fire');

@@ -3,6 +3,8 @@ import { CELL, COLS, DIRT_TOP_ROW, FIELD_H, FIELD_W, MARGIN, ROWS, SUB } from '.
 export const SW = (COLS * CELL) / SUB;
 export const SH = (ROWS * CELL) / SUB;
 const SKY_SUB_ROWS = (DIRT_TOP_ROW * CELL) / SUB;
+/** Dirt this thick (px) or less counts as a thin wall: the pump and fire pass through it. */
+export const THIN_WALL = 4;
 
 /**
  * The diggable field at sub-cell resolution (SUB px blocks). The sky rows are
@@ -82,6 +84,23 @@ export class DirtGrid {
 
   cellOpen(c: number, r: number): boolean {
     return this.passable(c * CELL, r * CELL);
+  }
+
+  /**
+   * How far (px, up to `max`) a beam from (x,y) heading (dx,dy) gets before it
+   * meets a full wall. Thin strips between tunnels are passed through; the beam
+   * stops at the face of the first dirt thicker than THIN_WALL or the field edge.
+   */
+  reach(x: number, y: number, dx: number, dy: number, max: number): number {
+    let run = 0;
+    for (let i = 0; i <= max; i++) {
+      const px = x + dx * i;
+      const py = y + dy * i;
+      if (px < 0 || py < 0 || px >= FIELD_W || py >= FIELD_H) return Math.max(0, i - run - 1);
+      if (this.pointOpen(px, py)) run = 0;
+      else if (++run > THIN_WALL) return i - run;
+    }
+    return max;
   }
 
   /** Count open blocks in the block-row that contains pixel row `py`, across a 16px span at x. */

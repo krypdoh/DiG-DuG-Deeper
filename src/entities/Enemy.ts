@@ -173,8 +173,12 @@ export class Enemy extends Entity {
       case 'roam':
         this.ghostT--;
         if (this.ghostT <= 0 && this.x % CELL === 0 && this.y % CELL === 0) {
-          this.becomeGhost(ctx);
-          break;
+          // No need to ghost while the tunnels already lead to the hero; check again shortly.
+          if (this.tunnelReachesHero(ctx)) this.ghostT = 45;
+          else {
+            this.becomeGhost(ctx);
+            break;
+          }
         }
         this.roam(ctx);
         this.roamExtra(ctx);
@@ -272,6 +276,13 @@ export class Enemy extends Entity {
     } else {
       this.dir = pool[Math.floor(Math.random() * pool.length)];
     }
+  }
+
+  private tunnelReachesHero(ctx: GameCtx): boolean {
+    if (ctx.player.state !== 'alive') return false;
+    const [hx, hy] = this.heroCell(ctx);
+    const net = this.explore(ctx, Math.round(this.x / CELL), Math.round(this.y / CELL), () => 0).seen;
+    return net.has((hy / CELL) * COLS + hx / CELL);
   }
 
   private becomeGhost(ctx: GameCtx): void {

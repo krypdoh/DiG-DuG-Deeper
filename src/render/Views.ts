@@ -280,21 +280,46 @@ export class FireView implements View {
  * Its back half sits inside the dirt wall and only the dome pokes out of the
  * dirt face, so it reads as embedded in the ground rather than in a hole.
  */
-function rockVoxels(): Voxel[] {
+interface RockShape {
+  /** Superellipse exponent: low = round, high = boxy. */
+  p: number;
+  /** Half-extents in voxels (max 8 to stay inside the cell). */
+  ax: number;
+  ay: number;
+  bump: number;
+  phase: number;
+  /** Crack start (voxel coords) and whether it runs right or left. */
+  crack: [number, number, 1 | -1];
+}
+
+const ROCK_SHAPES = 6;
+const SHAPES: RockShape[] = [
+  { p: 2.8, ax: 8, ay: 8, bump: 0.07, phase: 0, crack: [5, 7, 1] },
+  { p: 2.2, ax: 8, ay: 7.6, bump: 0.06, phase: 2.1, crack: [10, 6, -1] },
+  { p: 3.2, ax: 8, ay: 6.8, bump: 0.08, phase: 4.3, crack: [4, 9, 1] },
+  { p: 2.6, ax: 7, ay: 8, bump: 0.07, phase: 1.2, crack: [9, 5, -1] },
+  { p: 2.5, ax: 8, ay: 8, bump: 0.16, phase: 3.4, crack: [6, 8, 1] },
+  { p: 4.2, ax: 7.8, ay: 7.4, bump: 0.05, phase: 5.6, crack: [11, 9, -1] },
+];
+
+function rockVoxels(shape: number): Voxel[] {
   const out: Voxel[] = [];
   const cols = [0x8f857c, 0x7a7068, 0xa49a90, 0x655d57];
-  const p = 2.8;
+  const s = SHAPES[((shape % ROCK_SHAPES) + ROCK_SHAPES) % ROCK_SHAPES];
+  const [kx, ky, kd] = s.crack;
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) {
       for (let z = -4; z <= 4; z++) {
-        const nx = Math.abs((x - 7.5) / 8);
-        const ny = Math.abs((y - 7.5) / 8);
+        const nx = Math.abs((x - 7.5) / s.ax);
+        // Shorter rocks sit on the cell floor rather than floating mid-cell.
+        const ny = Math.abs((y - (15.5 - s.ay)) / s.ay);
         const nz = Math.abs(z / 4.4);
-        const bump = Math.sin(x * 1.7 + y * 0.9) * 0.07 + Math.cos(y * 1.3 - z) * 0.05;
-        if (nx ** p + ny ** p + nz ** 2 > 1 + bump) continue;
+        const bump =
+          Math.sin(x * 1.7 + y * 0.9 + s.phase) * s.bump + Math.cos(y * 1.3 - z + s.phase * 0.7) * s.bump * 0.7;
+        if (nx ** s.p + ny ** s.p + nz ** 2 > 1 + bump) continue;
         let c = cols[(x * 7 + y * 13 + (z + 4) * 3) % 4];
-        if (y < 5 && (x + y) % 3 === 0) c = 0xbcb2a6;
-        if ((x === 5 && y > 6 && y < 11) || (y === 10 && x > 5 && x < 10)) c = 0x4a433e;
+        if (y < ky - 2 && (x + y) % 3 === 0) c = 0xbcb2a6;
+        if ((x === kx && y >= ky && y < ky + 4) || (y === ky + 3 && (x - kx) * kd > 0 && (x - kx) * kd < 5)) c = 0x4a433e;
         out.push({ x, y, z, c });
       }
     }
@@ -309,8 +334,8 @@ export class RockView implements View {
   readonly root = new THREE.Group();
   private readonly mesh: THREE.InstancedMesh;
 
-  constructor() {
-    this.mesh = voxelMesh(rockVoxels(), 1 / 16, lambert());
+  constructor(shape = 0) {
+    this.mesh = voxelMesh(rockVoxels(shape), 1 / 16, lambert());
     this.root.add(this.mesh);
   }
 

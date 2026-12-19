@@ -319,7 +319,7 @@ export class Renderer implements Effects {
 
     this.syncMap(this.enemyViews, s.enemies, (e) => new EnemyView(e), (v) => (v.fire ? [v.fire.root] : []));
     for (const [e, v] of this.enemyViews) v.update(e, alpha, tick);
-    this.syncMap(this.rockViews, s.rocks, () => new RockView());
+    this.syncMap(this.rockViews, s.rocks, (r) => new RockView(r.shape));
     for (const [r, v] of this.rockViews) v.update(r, alpha);
     this.syncMap(this.pickupViews, s.pickups, (p) => new PickupView(p));
     for (const [p, v] of this.pickupViews) v.update(p, tick);

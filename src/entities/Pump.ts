@@ -12,8 +12,8 @@ const HOOK_SPARKS = [0xfff4a0, 0xffffff, 0x5fe0ff];
 const HOOK_SPARKS_OD = [0xff3cc8, 0xfff04a, 0xffffff];
 
 /**
- * The harpoon. It only travels through open tunnel; hitting dirt or a rock
- * stops it. With Overdrive active it pierces and hooks every enemy in line.
+ * The harpoon. It travels through tunnels and punches through the thin strips
+ * between them; solid dirt or a rock stops it. With Overdrive active it pierces and hooks every enemy in line.
  */
 export class Pump {
   state: PumpState = 'idle';
@@ -75,11 +75,12 @@ export class Pump {
       case 'extend': {
         const max = od ? OVERDRIVE_REACH : REACH;
         const speed = od ? 6 : 4;
+        const limit = ctx.dirt.reach(p.cx, p.cy, DX[this.dir], DY[this.dir], max);
         for (let k = 0; k < speed; k++) {
           this.len++;
           const tx = this.tipX(p);
           const ty = this.tipY(p);
-          if (!ctx.dirt.pointOpen(tx, ty) || this.rockAt(ctx, tx, ty)) {
+          if (this.len > limit || this.rockAt(ctx, tx, ty)) {
             this.endExtend();
             return;
           }

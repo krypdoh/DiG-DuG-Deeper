@@ -235,7 +235,7 @@ export class Game implements GameCtx, SceneState {
     const layout = generateLevel(this.round, this.dirt);
     this.enemies = layout.enemies.map((s) => (s.kind === 'fygar' ? new Fygar(s.x, s.y, s.dir) : new Pooka(s.x, s.y, s.dir)));
     for (const e of this.enemies) e.resetToSpawn(this.round);
-    this.rocks = layout.rocks.map((r) => new Rock(r.x, r.y));
+    this.rocks = layout.rocks.map((r) => new Rock(r.x, r.y, r.shape));
     this.pickups = [];
     this.renderer.clearEffects();
   }

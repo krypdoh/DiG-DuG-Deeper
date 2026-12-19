@@ -13,8 +13,11 @@ export interface EnemySpawn {
 
 export interface LevelLayout {
   enemies: EnemySpawn[];
-  rocks: { x: number; y: number }[];
+  rocks: { x: number; y: number; shape: number }[];
 }
+
+/** Number of boulder models (see RockView). */
+const ROCK_SHAPES = 6;
 
 interface Tunnel {
   c: number;
@@ -89,7 +92,9 @@ export function generateLevel(round: number, dirt: DirtGrid): LevelLayout {
   }
 
   const rockCount = Math.min(3 + Math.floor((round - 1) / 3), 5);
-  const rocks: { x: number; y: number }[] = [];
+  const rocks: { x: number; y: number; shape: number }[] = [];
+  // Consecutive shapes from a random start, so no two rocks in a round match.
+  const shape0 = rng.int(0, ROCK_SHAPES - 1);
   for (let i = 0; i < rockCount; i++) {
     for (let attempt = 0; attempt < 400; attempt++) {
       const c = rng.int(0, COLS - 1);
@@ -99,7 +104,7 @@ export function generateLevel(round: number, dirt: DirtGrid): LevelLayout {
       if (blocked[r * COLS + c] || blocked[(r + 1) * COLS + c]) continue;
       if (rocks.some((k) => Math.abs(k.x / CELL - c) <= 1 && Math.abs(k.y / CELL - r) <= 2)) continue;
       // Rocks sit embedded in solid dirt; their cell is only opened once they fall.
-      rocks.push({ x: c * CELL, y: r * CELL });
+      rocks.push({ x: c * CELL, y: r * CELL, shape: (shape0 + i) % ROCK_SHAPES });
       blocked[r * COLS + c] = 1;
       break;
     }

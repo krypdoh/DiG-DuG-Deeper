@@ -27,10 +27,15 @@ const PALETTE_SETS: number[][] = [
   [0xd8b47a, 0xb8843c, 0x8a5a2a, 0x5a3420],
   [0xe8a0c0, 0xc06ab0, 0x8a3a9a, 0x4a2068],
   [0x9adc6a, 0x50a85a, 0x2e7a64, 0x1e4a5a],
+  // Stone: light gray down to dark gray.
+  [0xd2d2d6, 0xa4a4aa, 0x76767c, 0x4a4a50],
 ];
+/** Rounds 7, 17, 27...: one stratum per rainbow color, top to bottom. */
+const RAINBOW = [0xff3b30, 0xff8c1a, 0xffd60a, 0x34c759, 0x0a84ff, 0x4b3bd8, 0xa64fe0];
 const GRASS = 0x46c24a;
 
 export function strataColors(round: number): number[] {
+  if (round % 10 === 7) return RAINBOW;
   return PALETTE_SETS[(round - 1) % PALETTE_SETS.length];
 }
 
@@ -92,9 +97,11 @@ export class DirtRenderer {
   private stratumAt(sx: number, sy: number): number {
     let s = 0;
     const x = sx / K;
-    for (let k = 1; k <= 3; k++) {
+    const n = this.colors.length;
+    const band = DIRT_SH / n;
+    for (let k = 1; k < n; k++) {
       const wave = Math.round((Math.sin(x * 0.45 + k * 1.9) * 1.1 + Math.sin(x * 0.17 + k) * 0.8) * K);
-      if (sy >= TOP_SY + 16 * K * k + wave) s = k;
+      if (sy >= TOP_SY + band * k + wave) s = k;
     }
     return s;
   }
