@@ -27,7 +27,7 @@ export const perpendicular = (a: Dir, b: Dir): boolean => (a + b) % 2 === 1;
 export const START_X = 6 * CELL;
 export const START_Y = 9 * CELL;
 
-export const PLAYER_SPEED = 1.25;
+export const PLAYER_SPEED = 0.85;
 export const POP_POINTS = [200, 300, 400, 500];
 export const ROCK_POINTS = [0, 1000, 2500, 4000, 6000, 8000, 10000, 12000, 15000];
 export const BONUS_POINTS = [400, 600, 800, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000];

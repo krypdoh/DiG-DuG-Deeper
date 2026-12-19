@@ -8,6 +8,8 @@ export type PumpState = 'idle' | 'extend' | 'miss' | 'hooked';
 
 const REACH = 46;
 const OVERDRIVE_REACH = 70;
+const HOOK_SPARKS = [0xfff4a0, 0xffffff, 0x5fe0ff];
+const HOOK_SPARKS_OD = [0xff3cc8, 0xfff04a, 0xffffff];
 
 /**
  * The harpoon. It only travels through open tunnel; hitting dirt or a rock
@@ -20,6 +22,10 @@ export class Pump {
   prevLen = 0;
   t = 0;
   hooked: Enemy[] = [];
+  /** Counts the initial hook plus every pump stroke; views watch it for pulses/recoil. */
+  pumps = 0;
+  /** Ticks since the last hook or pump stroke. */
+  pumpAge = 99;
   private sinceLast = 99;
   private holdT = 0;
 
@@ -38,6 +44,7 @@ export class Pump {
     this.hooked = [];
     this.sinceLast = 99;
     this.holdT = 0;
+    this.pumpAge = 99;
     ctx.sfx('pump');
   }
 
@@ -60,6 +67,7 @@ export class Pump {
 
   update(ctx: GameCtx, p: Player, input: Input): void {
     this.prevLen = this.len;
+    this.pumpAge++;
     const od = ctx.overdrive > 0;
     switch (this.state) {
       case 'idle':
@@ -81,6 +89,9 @@ export class Pump {
               this.hooked.push(e);
               e.hook(ctx, isHoriz(this.dir));
               ctx.fx.shake(0.04);
+              ctx.fx.shards(tx, ty, od ? HOOK_SPARKS_OD : HOOK_SPARKS, od ? 14 : 9, 0.45);
+              this.pumps++;
+              this.pumpAge = 0;
               if (!od) {
                 this.state = 'hooked';
                 return;
@@ -96,7 +107,7 @@ export class Pump {
       }
       case 'miss':
         this.t++;
-        if (this.t > 6) this.len -= 8;
+        if (this.t > 4) this.len -= 9;
         if (this.len <= 0) {
           this.len = 0;
           this.state = 'idle';
@@ -106,7 +117,7 @@ export class Pump {
         this.hooked = this.hooked.filter((e) => e.hookable || e.state === 'inflated');
         if (this.hooked.length === 0) {
           this.state = 'miss';
-          this.t = 6;
+          this.t = 4;
           return;
         }
         this.sinceLast++;
@@ -122,6 +133,9 @@ export class Pump {
           this.holdT = 0;
           for (const e of this.hooked) e.inflate(ctx, isHoriz(this.dir));
           ctx.sfx('inflate');
+          this.pumps++;
+          this.pumpAge = 0;
+          if (od) ctx.fx.shards(this.tipX(p), this.tipY(p), HOOK_SPARKS_OD, 4, 0.3);
         }
         return;
       }

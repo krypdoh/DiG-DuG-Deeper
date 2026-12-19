@@ -62,7 +62,7 @@ export class Fygar extends Enemy {
       }
     } else if (this.state === 'fire') {
       this.fireT++;
-      this.fireLen = Math.min(FIRE_MAX, this.fireLen + 3);
+      this.fireLen = Math.min(FIRE_MAX, this.fireLen + 2.5);
       const f = this.fireRect();
       if (f && p.state === 'alive') {
         if (f.x0 < p.x + 13 && f.x1 > p.x + 3 && f.y0 < p.y + 13 && f.y1 > p.y + 3) ctx.killPlayer('fire');

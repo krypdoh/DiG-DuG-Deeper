@@ -70,6 +70,12 @@ export const GHOST_EYES: Sprite = {
   rows: ['.WW...WW.', 'WWKK.WWKK', 'WWKK.WWKK', '.WW...WW.'],
 };
 
+/** Dark backing one pixel larger than GHOST_EYES on every side, so the eyes read against bright dirt. */
+export const GHOST_HALO: Sprite = {
+  palette: { K: 0x05040a },
+  rows: ['..KKK.KKK..', '.KKKKKKKKK.', 'KKKKKKKKKKK', 'KKKKKKKKKKK', '.KKKKKKKKK.', '..KKK.KKK..'],
+};
+
 export const HARPOON_TIP: Sprite = {
   palette: { W: 0xe6ecf5, G: 0x8c96a8 },
   rows: ['WW...', 'GWWW.', 'GGWWW', 'GWWW.', 'WW...'],

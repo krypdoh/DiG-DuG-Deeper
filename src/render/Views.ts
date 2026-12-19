@@ -10,6 +10,7 @@ import {
   FYGAR_A,
   FYGAR_B,
   GHOST_EYES,
+  GHOST_HALO,
   HARPOON_TIP,
   HERO_A,
   HERO_B,
@@ -20,6 +21,7 @@ import {
 } from './models/sprites';
 
 const CHAR_VOX = 0.074;
+const GHOST_Z = 0.6;
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 export function interp(e: { x: number; y: number; px: number; py: number }, a: number): [number, number] {
@@ -67,7 +69,7 @@ export class HeroView implements View {
     if (p.facing === UP) rz = horizLeft ? -Math.PI / 2 : Math.PI / 2;
     else if (p.facing === DOWN) rz = horizLeft ? Math.PI / 2 : -Math.PI / 2;
     this.root.rotation.z = rz;
-    const frame = Math.floor(p.animT / 7) % 2;
+    const frame = Math.floor(p.animT / 8) % 2;
     this.a.visible = frame === 0;
     this.b.visible = frame === 1;
     let sx = 1;
@@ -76,6 +78,22 @@ export class HeroView implements View {
       const w = Math.sin(tick * 0.9) * 0.05;
       sx += w;
       sy -= w;
+    }
+    const pump = p.pump;
+    if (p.state === 'alive' && pump.state === 'extend') {
+      sx += 0.06;
+      sy -= 0.04;
+    } else if (p.state === 'alive' && pump.state === 'hooked') {
+      // Plunger stroke: squash back against the hose, then spring out.
+      const t = (pump.pumpAge + alpha) / 10;
+      if (t < 1) {
+        const k = Math.sin(t * Math.PI) * (1 - t * 0.5);
+        sx -= 0.2 * k;
+        sy += 0.14 * k;
+        const back = 0.08 * k;
+        this.root.position.x -= DX[pump.dir] * back;
+        this.root.position.y += DY[pump.dir] * back;
+      }
     }
     this.mat.emissive.setHex(overdrive && tick % 8 < 4 ? 0x40104a : 0x000000);
     if (p.state === 'dying') {
@@ -102,19 +120,37 @@ export class EnemyView implements View {
   private readonly body = new THREE.Group();
   private readonly a: THREE.InstancedMesh;
   private readonly b: THREE.InstancedMesh;
+  /** Ghost eyes plus a dark halo, drawn on top of dirt and rocks. */
+  private readonly ghostEyes = new THREE.Group();
   private readonly eyes: THREE.InstancedMesh;
+  private readonly halo: THREE.InstancedMesh;
   private readonly mat = lambert();
-  private readonly eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
+  private readonly eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false });
+  private readonly haloMat = new THREE.MeshBasicMaterial({
+    color: 0x05040a,
+    transparent: true,
+    opacity: 0.55,
+    depthTest: false,
+    depthWrite: false,
+  });
+  private z = 0;
   readonly fire: FireView | null;
 
   constructor(e: Enemy) {
     const fy = e.kind === 'fygar';
     this.a = spriteMesh(fy ? FYGAR_A : POOKA_A, CHAR_VOX, this.mat);
     this.b = spriteMesh(fy ? FYGAR_B : POOKA_B, CHAR_VOX, this.mat);
-    this.eyes = spriteMesh(GHOST_EYES, CHAR_VOX * 1.1, this.eyeMat, 3);
-    this.eyes.castShadow = false;
+    this.eyes = spriteMesh(GHOST_EYES, CHAR_VOX * 1.3, this.eyeMat, 1);
+    this.halo = spriteMesh(GHOST_HALO, CHAR_VOX * 1.3, this.haloMat, 1);
+    for (const m of [this.eyes, this.halo]) {
+      m.castShadow = false;
+      m.receiveShadow = false;
+    }
+    this.halo.renderOrder = 20;
+    this.eyes.renderOrder = 21;
+    this.ghostEyes.add(this.halo, this.eyes);
     this.body.add(this.a, this.b);
-    this.root.add(this.body, this.eyes);
+    this.root.add(this.body, this.ghostEyes);
     this.fire = fy ? new FireView() : null;
   }
 
@@ -123,18 +159,28 @@ export class EnemyView implements View {
     if (this.fire) this.fire.update(e as Fygar, alpha, tick);
     if (!e.active) return;
     const [x, y] = interp(e, alpha);
-    this.root.position.set(x, y, 0);
     const ghost = e.ghostVisual;
+    // Ghosts float in front of the dirt slab (front face at z~0.375) and rocks; ease in/out to avoid popping.
+    this.z = lerp(this.z, ghost ? GHOST_Z : 0, 0.2);
+    if (Math.abs(this.z) < 0.002) this.z = 0;
+    // Nudge up by z*tan(camera tilt) so the raised eyes stay over the enemy's cell on screen.
+    this.root.position.set(x, y + this.z * 0.3, this.z);
     this.body.visible = !ghost;
-    this.eyes.visible = ghost;
+    this.ghostEyes.visible = ghost;
     if (ghost) {
-      this.eyeMat.opacity = 0.55 + Math.sin(tick * 0.4) * 0.35;
+      const k = Math.min(1, this.z / GHOST_Z);
+      const blink = 0.75 + Math.sin(tick * 0.35) * 0.25;
+      this.eyeMat.opacity = blink;
+      this.haloMat.opacity = 0.5 * blink;
+      this.ghostEyes.position.y = Math.sin(tick * 0.12) * 0.05;
+      this.ghostEyes.scale.setScalar(0.7 + 0.3 * k);
+      this.ghostEyes.rotation.y = e.facingRight ? 0 : Math.PI;
       this.root.scale.set(1, 1, 1);
       return;
     }
     this.body.rotation.y = e.facingRight ? 0 : Math.PI;
     const moving = e.state === 'roam' || e.state === 'flee';
-    const frame = moving ? Math.floor(e.animT / 10) % 2 : 0;
+    const frame = moving ? Math.floor(e.animT / 12) % 2 : 0;
     this.a.visible = frame === 0;
     this.b.visible = frame === 1;
     let sx = 1;
@@ -269,38 +315,159 @@ export class RockView implements View {
   }
 }
 
+const HOSE_MAX = 64;
+const HOSE_GAP = 0.085;
+const HOSE_SIZE = 0.068;
+const HOSE_COLS = [0xeef2fa, 0x2f6df2];
+const HOSE_COLS_OD = [0xff3cc8, 0xfff04a];
+const PULSE_TICKS = 9;
+const PULSE_TICKS_OD = 6;
+
+/**
+ * Segmented voxel hose with a harpoon head. It corkscrews while flying, snaps
+ * taut when hooked, sends a bulge down the line on every pump, and goes slack
+ * as it reels back in on a miss.
+ */
 export class PumpView implements View {
   readonly root = new THREE.Group();
-  private readonly line: THREE.Mesh;
+  private readonly hose: THREE.InstancedMesh;
+  private readonly hoseMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  private readonly head = new THREE.Group();
+  private readonly spin = new THREE.Group();
   private readonly tip: THREE.InstancedMesh;
-  private readonly lineMat = new THREE.MeshLambertMaterial({ color: 0xdfe6f2 });
   private readonly tipMat = lambert();
+  private readonly barbs: THREE.Group[] = [];
+  private readonly glow: THREE.Mesh;
+  private readonly glowMat = new THREE.MeshBasicMaterial({
+    color: 0xff3cc8,
+    transparent: true,
+    opacity: 0.35,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  private readonly m = new THREE.Matrix4();
+  private readonly col = new THREE.Color();
+  private readonly white = new THREE.Color(0xffffff);
+  private readonly pulseCol = new THREE.Color(0x9ff4ff);
+  private amp = 0;
+  private open = 0;
+  private spinA = 0;
 
   constructor() {
-    this.line = new THREE.Mesh(unitBox, this.lineMat);
-    this.line.castShadow = true;
+    this.hose = new THREE.InstancedMesh(unitBox, this.hoseMat, HOSE_MAX);
+    this.hose.castShadow = true;
+    this.hose.frustumCulled = false;
+    this.hose.count = 0;
     this.tip = spriteMesh(HARPOON_TIP, 0.06, this.tipMat, 3);
-    this.root.add(this.line, this.tip);
+    this.spin.add(this.tip);
+    for (let k = 0; k < 4; k++) {
+      const around = new THREE.Group();
+      around.rotation.x = (k * Math.PI) / 2;
+      const pivot = new THREE.Group();
+      pivot.position.set(0.02, 0.05, 0);
+      const barb = new THREE.Mesh(unitBox, this.tipMat);
+      barb.scale.set(0.2, 0.045, 0.045);
+      barb.position.x = -0.1;
+      barb.castShadow = true;
+      pivot.add(barb);
+      around.add(pivot);
+      this.spin.add(around);
+      this.barbs.push(pivot);
+    }
+    this.glow = new THREE.Mesh(unitBox, this.glowMat);
+    this.glow.scale.setScalar(0.42);
+    this.head.add(this.spin, this.glow);
+    this.root.add(this.hose, this.head);
   }
 
   update(p: Player, alpha: number, overdrive: boolean, tick: number): void {
     const pump = p.pump;
+    const wasVisible = this.root.visible;
     this.root.visible = pump.state !== 'idle' && p.state === 'alive';
     if (!this.root.visible) return;
+    if (!wasVisible) {
+      this.amp = 0.09;
+      this.open = 0.9;
+    }
+    const t = tick + alpha;
     const len = lerp(pump.prevLen, pump.len, alpha);
     const [cx, cy] = interp(p, alpha);
     const dx = DX[pump.dir];
     const dy = -DY[pump.dir];
+    const px = -dy;
+    const py = dx;
     const start = 0.3;
     const end = len / 16;
-    const mid = (start + end) / 2;
-    const L = Math.max(0.01, end - start);
-    this.line.position.set(cx + dx * mid, cy + dy * mid, 0.05);
-    this.line.scale.set(dx !== 0 ? L : 0.07, dy !== 0 ? L : 0.07, 0.07);
-    this.tip.position.set(cx + dx * end, cy + dy * end, 0.05);
-    this.tip.rotation.z = Math.atan2(dy, dx);
+    const L = Math.max(0, end - start);
+    const age = pump.pumpAge + alpha;
+    const hooked = pump.state === 'hooked';
+    const extending = pump.state === 'extend';
+
+    let ampTarget = 0.13;
+    let openTarget = 0;
+    if (extending) {
+      ampTarget = 0.09;
+      openTarget = 0.8 + Math.sin(t * 0.9) * 0.15;
+    } else if (hooked) {
+      ampTarget = 0.008 + 0.05 * Math.max(0, 1 - age / 12);
+      openTarget = 0.1 + 0.35 * Math.max(0, 1 - age / 6);
+    }
+    this.amp = lerp(this.amp, ampTarget, 0.3);
+    this.open = lerp(this.open, openTarget, 0.35);
+
+    const pulseLen = overdrive ? PULSE_TICKS_OD : PULSE_TICKS;
+    const pulseU = hooked && age < pulseLen + 3 ? age / pulseLen : -1;
+    const cols = overdrive ? HOSE_COLS_OD : HOSE_COLS;
+    const march = overdrive ? Math.floor(t * 0.5) : 0;
+    const n = L > 0 ? Math.min(HOSE_MAX, Math.floor(L / HOSE_GAP) + 1) : 0;
+    for (let i = 0; i < n; i++) {
+      const s = i * HOSE_GAP;
+      const u = L > 0 ? s / L : 0;
+      const env = Math.sin(Math.PI * Math.min(1, u)) * (extending ? 0.6 + 0.4 * u : 1);
+      const ph = s * 7 - t * 0.9;
+      const off = this.amp * env * Math.sin(ph);
+      const oz = this.amp * env * Math.cos(ph) * 0.8;
+      let size = HOSE_SIZE;
+      const stripe = (Math.floor((n - i) / 2) + march) % 2;
+      this.col.setHex(cols[stripe]);
+      if (pulseU >= 0) {
+        const d = (u - pulseU) * L;
+        const bulge = Math.exp(-(d * d) / 0.05);
+        size *= 1 + 1.4 * bulge;
+        this.col.lerp(overdrive ? this.white : this.pulseCol, bulge * 0.85);
+      }
+      const along = start + s;
+      this.m.makeScale(size, size, size);
+      this.m.setPosition(cx + dx * along + px * off, cy + dy * along + py * off, 0.05 + oz);
+      this.hose.setMatrixAt(i, this.m);
+      this.hose.setColorAt(i, this.col);
+    }
+    this.hose.count = n;
+    this.hose.instanceMatrix.needsUpdate = true;
+    if (this.hose.instanceColor) this.hose.instanceColor.needsUpdate = true;
+
+    this.head.position.set(cx + dx * end, cy + dy * end, 0.05);
+    this.head.rotation.z = Math.atan2(dy, dx);
+    if (extending) this.spinA = t * (overdrive ? 0.7 : 0.4);
+    else if (!hooked) this.head.rotation.z += Math.sin(t * 0.8) * 0.25;
+    this.spin.rotation.x = this.spinA;
+    for (const b of this.barbs) b.rotation.z = -this.open;
+    let punch = 1;
+    if (hooked && pulseU >= 0) {
+      const arrive = Math.max(0, 1 - Math.abs(pulseU - 1) * 2.5);
+      punch += 0.3 * arrive;
+    }
+    if (hooked && age < 6) punch += 0.25 * (1 - age / 6);
+    this.spin.scale.setScalar(punch * (overdrive ? 1.2 : 1));
+
+    this.glow.visible = overdrive;
+    if (overdrive) {
+      this.glow.rotation.set(t * 0.13, t * 0.17, t * 0.11);
+      this.glow.scale.setScalar((0.4 + Math.sin(t * 0.6) * 0.08) * punch);
+      this.glowMat.opacity = 0.3 + Math.sin(t * 0.9) * 0.12;
+    }
     const glow = overdrive ? (tick % 6 < 3 ? 0xff3cc8 : 0x8a1aff) : 0x000000;
-    this.lineMat.emissive.setHex(glow);
+    this.hoseMat.emissive.setHex(overdrive ? (tick % 6 < 3 ? 0x501040 : 0x2a0850) : 0x000000);
     this.tipMat.emissive.setHex(glow);
   }
 

@@ -103,9 +103,9 @@ export class Enemy extends Entity {
   }
 
   speed(ctx: GameCtx): number {
-    let s = Math.min(0.62 + ctx.round * 0.05, 1.08);
-    if (ctx.activeEnemyCount() <= 2) s *= 1.15;
-    if (this.fleeing) s *= 1.3;
+    let s = Math.min(0.44 + ctx.round * 0.035, 0.8);
+    if (ctx.activeEnemyCount() <= 2) s *= 1.12;
+    if (this.fleeing) s *= 1.25;
     return s;
   }
 
@@ -300,7 +300,7 @@ export class Enemy extends Entity {
   private ghostMove(ctx: GameCtx): void {
     this.ghostTravel++;
     if (this.ghostTravel % 30 === 0) this.retarget(ctx);
-    const s = this.speed(ctx) * 0.75;
+    const s = this.speed(ctx) * 0.65;
     const dx = this.gtx - this.x;
     const dy = this.gty - this.y;
     const d = Math.hypot(dx, dy);
