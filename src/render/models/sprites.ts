@@ -1,69 +1,8 @@
 import type { Sprite } from '../VoxelModel';
 import type { VegetableName } from '../../entities/Bonus';
+import { HERO_COLORS } from './characters';
 
 // All sprites face right; views mirror them for left.
-
-const HERO_PAL = {
-  W: 0xf4f6ff,
-  B: 0x2f6df2,
-  S: 0xffc994,
-  K: 0x1a1a26,
-  V: 0x5fe0ff,
-  G: 0x9aa4b8,
-};
-
-const heroTop = [
-  '....WWWWW...',
-  '...WWWWWWW..',
-  '..WWWWVVVV..',
-  '..WWWSVVVV..',
-  '...SSSSSS...',
-  '..BWWWWWB...',
-  '.BBWWBWWBBG.',
-  '.SBWWBWWB.GG',
-  '..WWWBWWW...',
-];
-
-export const HERO_A: Sprite = {
-  palette: HERO_PAL,
-  rows: [...heroTop, '..BBB.BBB...', '..BB...BB...', '.KKK...KKK..'],
-};
-export const HERO_B: Sprite = {
-  palette: HERO_PAL,
-  rows: [...heroTop, '...BBBBB....', '...BB.BB....', '..KKK.KKK...'],
-};
-
-const POOKA_PAL = { R: 0xf0382c, Y: 0xffe14a, W: 0xffffff, K: 0x141420, F: 0xf6f0e8 };
-const pookaTop = [
-  '...RRRRRR...',
-  '..RRRRRRRR..',
-  '.RRRRRRRRRR.',
-  '.RRRYYYYYYY.',
-  'RRRYWWKYWWKY',
-  'RRRYWWKYWWKY',
-  'RRRRYYYYYYY.',
-  'RRRRRRRRRRR.',
-  '.RRRRRRRRRR.',
-  '..RRRRRRRR..',
-];
-export const POOKA_A: Sprite = { palette: POOKA_PAL, rows: [...pookaTop, '..FF....FF..', '.FFF...FFF..'] };
-export const POOKA_B: Sprite = { palette: POOKA_PAL, rows: [...pookaTop, '...FF..FF...', '..FFF.FFF...'] };
-
-const FYGAR_PAL = { G: 0x3ccc44, D: 0x1d8a2a, Y: 0xfbf08a, W: 0xffffff, K: 0x101010, R: 0xff4a1c };
-const fygarTop = [
-  '........GGG...',
-  '.......GGGGG..',
-  '..YY..GGGWKGG.',
-  '.YYYY.GGGWWGGG',
-  '.YYYYGGGGGGGGG',
-  '..YYGGGGGGRRR.',
-  '...GGGGGGGG...',
-  '..GGDGGGDGG...',
-  'GGGGGGGGGGG...',
-  'G..GGGGGGGG...',
-];
-export const FYGAR_A: Sprite = { palette: FYGAR_PAL, rows: [...fygarTop, '...GG....GG...', '..DDD...DDD...'] };
-export const FYGAR_B: Sprite = { palette: FYGAR_PAL, rows: [...fygarTop, '....GG..GG....', '...DDD.DDD....'] };
 
 export const GHOST_EYES: Sprite = {
   palette: { W: 0xffffff, K: 0x101018 },
@@ -160,4 +99,33 @@ export const VEGETABLE_SPRITES: Record<VegetableName, Sprite> = {
   },
 };
 
-export const HERO_ICON = HERO_A;
+/** 2D lives icon matching the 3D miner (see characters.ts). */
+export const HERO_ICON: Sprite = {
+  palette: {
+    H: HERO_COLORS.hat,
+    D: HERO_COLORS.brim,
+    L: HERO_COLORS.lamp,
+    S: HERO_COLORS.skin,
+    K: HERO_COLORS.eye,
+    R: HERO_COLORS.shirt,
+    O: HERO_COLORS.overalls,
+    Y: HERO_COLORS.buckle,
+    G: HERO_COLORS.tank,
+    W: HERO_COLORS.glove,
+    B: HERO_COLORS.boot,
+  },
+  rows: [
+    '...HHHHH....',
+    '..HHHHHHL...',
+    '..HHHHHHLL..',
+    '.DDDDDDDDDD.',
+    '...SSSKSK...',
+    '...SSSKSK...',
+    '....SSSS....',
+    '.GRROOOORR..',
+    '.GRROYYORW..',
+    '.GGOOOOOO...',
+    '...OO..OO...',
+    '..BBB..BBB..',
+  ],
+};

@@ -110,7 +110,7 @@ export class Enemy extends Entity {
   }
 
   speed(ctx: GameCtx): number {
-    let s = Math.min(0.44 + ctx.round * 0.035, 0.8);
+    let s = Math.min(0.36 + ctx.round * 0.03, 0.66);
     if (ctx.activeEnemyCount() <= 2) s *= 1.12;
     if (this.fleeing) s *= 1.25;
     return s;

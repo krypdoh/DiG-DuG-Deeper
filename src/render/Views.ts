@@ -6,21 +6,20 @@ import type { Player } from '../entities/Player';
 import type { Pickup } from '../entities/Bonus';
 import type { Rock } from '../entities/Rock';
 import { lambert, spriteMesh, unitBox, voxelMesh, type Voxel } from './VoxelModel';
-import {
-  FYGAR_A,
-  FYGAR_B,
-  GHOST_EYES,
-  GHOST_HALO,
-  HARPOON_TIP,
-  HERO_A,
-  HERO_B,
-  PICK,
-  POOKA_A,
-  POOKA_B,
-  VEGETABLE_SPRITES,
-} from './models/sprites';
+import { GHOST_EYES, GHOST_HALO, HARPOON_TIP, PICK, VEGETABLE_SPRITES } from './models/sprites';
+import { DRAKE_MOUTH, drakeVoxels, heroVoxels, puffVoxels } from './models/characters';
 
 const CHAR_VOX = 0.074;
+/** World units per voxel for the 3D character models. */
+const MODEL_VOX = 0.05;
+const ORIGIN = { x: 0, y: 0 };
+/** How far characters turn from their travel direction toward the camera (radians). */
+const YAW = 0.5;
+const ENEMY_YAW = 0.45;
+/** Characters sit slightly forward so their backs clear the tunnel's back wall. */
+const MODEL_Z = 0.06;
+const DRAKE_Y = -0.08;
+const faceYaw = (right: boolean, yaw: number): number => (right ? -yaw : Math.PI + yaw);
 const GHOST_Z = 0.6;
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
@@ -52,9 +51,10 @@ export class HeroView implements View {
   private readonly mat = lambert();
 
   constructor() {
-    this.a = spriteMesh(HERO_A, CHAR_VOX, this.mat);
-    this.b = spriteMesh(HERO_B, CHAR_VOX, this.mat);
+    this.a = voxelMesh(heroVoxels(0), MODEL_VOX, this.mat, ORIGIN);
+    this.b = voxelMesh(heroVoxels(1), MODEL_VOX, this.mat, ORIGIN);
     this.flip.add(this.a, this.b);
+    this.flip.position.z = MODEL_Z;
     this.root.add(this.flip);
   }
 
@@ -63,13 +63,13 @@ export class HeroView implements View {
     if (!this.root.visible) return;
     const [x, y] = interp(p, alpha);
     this.root.position.set(x, y, 0);
-    const horizLeft = p.lastHoriz === LEFT;
-    this.flip.rotation.y = horizLeft ? Math.PI : 0;
-    let rz = 0;
-    if (p.facing === UP) rz = horizLeft ? -Math.PI / 2 : Math.PI / 2;
-    else if (p.facing === DOWN) rz = horizLeft ? Math.PI / 2 : -Math.PI / 2;
-    this.root.rotation.z = rz;
-    const frame = Math.floor(p.animT / 8) % 2;
+    const right = p.lastHoriz !== LEFT;
+    // Climbing/digging vertically: stay upright, turn toward the camera, and look up or down.
+    const vertical = p.facing === UP || p.facing === DOWN;
+    this.flip.rotation.y = faceYaw(right, vertical ? 1.1 : YAW);
+    this.flip.rotation.x = p.facing === UP ? -0.35 : p.facing === DOWN ? 0.35 : 0;
+    this.root.rotation.z = 0;
+    const frame = Math.floor(p.animT / 10) % 2;
     this.a.visible = frame === 0;
     this.b.visible = frame === 1;
     let sx = 1;
@@ -102,7 +102,7 @@ export class HeroView implements View {
         sx = 1.3;
       } else {
         const t = Math.min(1, p.deathT / 70);
-        this.root.rotation.z = rz + t * Math.PI * 6;
+        this.root.rotation.z = t * Math.PI * 6;
         sx = sy = 1 - t * 0.85;
         this.mat.emissive.setHex(p.deathT % 6 < 3 ? 0x502020 : 0x000000);
       }
@@ -138,8 +138,10 @@ export class EnemyView implements View {
 
   constructor(e: Enemy) {
     const fy = e.kind === 'fygar';
-    this.a = spriteMesh(fy ? FYGAR_A : POOKA_A, CHAR_VOX, this.mat);
-    this.b = spriteMesh(fy ? FYGAR_B : POOKA_B, CHAR_VOX, this.mat);
+    const model = fy ? drakeVoxels : puffVoxels;
+    this.a = voxelMesh(model(0), MODEL_VOX, this.mat, ORIGIN);
+    this.b = voxelMesh(model(1), MODEL_VOX, this.mat, ORIGIN);
+    this.body.position.set(0, fy ? DRAKE_Y : 0, MODEL_Z);
     this.eyes = spriteMesh(GHOST_EYES, CHAR_VOX * 1.3, this.eyeMat, 1);
     this.halo = spriteMesh(GHOST_HALO, CHAR_VOX * 1.3, this.haloMat, 1);
     for (const m of [this.eyes, this.halo]) {
@@ -178,9 +180,9 @@ export class EnemyView implements View {
       this.root.scale.set(1, 1, 1);
       return;
     }
-    this.body.rotation.y = e.facingRight ? 0 : Math.PI;
+    this.body.rotation.y = faceYaw(e.facingRight, ENEMY_YAW);
     const moving = e.state === 'roam' || e.state === 'flee';
-    const frame = moving ? Math.floor(e.animT / 12) % 2 : 0;
+    const frame = moving ? Math.floor(e.animT / 14) % 2 : 0;
     this.a.visible = frame === 0;
     this.b.visible = frame === 1;
     let sx = 1;
@@ -238,7 +240,10 @@ export class FireView implements View {
     if (!this.root.visible) return;
     const [x, y] = interp(f, alpha);
     const dir = f.facingRight ? 1 : -1;
-    const startX = x + dir * 0.42;
+    const mouth = DRAKE_MOUTH.x * MODEL_VOX;
+    const startX = x + dir * mouth * Math.cos(ENEMY_YAW);
+    const startY = y + DRAKE_MOUTH.y * MODEL_VOX + DRAKE_Y;
+    const startZ = MODEL_Z + mouth * Math.sin(ENEMY_YAW);
     const L = charging ? 0.15 : len / 16;
     for (let i = 0; i < this.n; i++) {
       const t = Math.random();
@@ -248,8 +253,8 @@ export class FireView implements View {
       this.m.makeScale(s, s, s);
       this.m.setPosition(
         startX + dir * along,
-        y - 0.04 + (Math.random() - 0.5) * spread * 2 + Math.sin(tick * 0.5 + along * 6) * 0.04,
-        (Math.random() - 0.5) * 0.4,
+        startY + (Math.random() - 0.5) * spread * 2 + Math.sin(tick * 0.5 + along * 6) * 0.04,
+        startZ * (1 - t) + (Math.random() - 0.5) * 0.4,
       );
       this.root.setMatrixAt(i, this.m);
       const ci = Math.min(this.hot.length - 1, Math.floor(t * this.hot.length * 0.9 + Math.random() * 1.5));

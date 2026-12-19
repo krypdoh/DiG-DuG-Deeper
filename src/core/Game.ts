@@ -31,8 +31,8 @@ import { HUD } from '../ui/HUD';
 const HI_KEY = 'digdugdeeper.hiscore';
 const COMBO_WINDOW = 150;
 const OVERDRIVE_TICKS = 480;
-const POOKA_SHARDS = [0xf0382c, 0xff7a5a, 0xffe14a, 0xffffff, 0xb81e18];
-const FYGAR_SHARDS = [0x3ccc44, 0x1d8a2a, 0xfbf08a, 0x8cff8a, 0xff4a1c];
+const POOKA_SHARDS = [0x9a52f0, 0xd8b8ff, 0xffa030, 0xffffff, 0x6a2ac0];
+const FYGAR_SHARDS = [0x22b5c9, 0x1680a0, 0xfff0c0, 0x3050d8, 0xffe14a];
 const HERO_SHARDS = [0xf4f6ff, 0x2f6df2, 0x5fe0ff, 0xffc994];
 
 /** Owns the simulation, the state machine (Title, Ready, Playing, Dying, RoundClear, GameOver) and scoring. */

@@ -78,8 +78,16 @@ export function spriteVoxels(sprite: Sprite, maxDepth = 7, flat = false): Voxel[
   return out;
 }
 
-/** Build one InstancedMesh from voxels, centered on the voxel bounds. Grid y grows downward. */
-export function voxelMesh(voxels: readonly Voxel[], size: number, material: THREE.Material): THREE.InstancedMesh {
+/**
+ * Build one InstancedMesh from voxels, centered on the voxel bounds unless an
+ * explicit grid-space center is given. Grid y grows downward.
+ */
+export function voxelMesh(
+  voxels: readonly Voxel[],
+  size: number,
+  material: THREE.Material,
+  center?: { x: number; y: number },
+): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(unitBox, material, Math.max(1, voxels.length));
   mesh.count = voxels.length;
   let minX = Infinity;
@@ -92,8 +100,8 @@ export function voxelMesh(voxels: readonly Voxel[], size: number, material: THRE
     minY = Math.min(minY, v.y);
     maxY = Math.max(maxY, v.y);
   }
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
+  const cx = center ? center.x : (minX + maxX) / 2;
+  const cy = center ? center.y : (minY + maxY) / 2;
   const m = new THREE.Matrix4();
   const col = new THREE.Color();
   voxels.forEach((v, i) => {
@@ -112,6 +120,98 @@ export function voxelMesh(voxels: readonly Voxel[], size: number, material: THRE
 
 export function spriteMesh(sprite: Sprite, size: number, material: THREE.Material, maxDepth = 7): THREE.InstancedMesh {
   return voxelMesh(spriteVoxels(sprite, maxDepth), size, material);
+}
+
+type ColorFn = number | ((x: number, y: number, z: number) => number | null);
+
+/**
+ * Procedural 3D voxel sculpting in a y-up integer grid centered on the model
+ * origin (+x = facing, +z = toward the camera). Shapes overwrite earlier ones.
+ */
+export class VoxelSculpt {
+  private readonly cells = new Map<string, Voxel>();
+
+  private static key(x: number, y: number, z: number): string {
+    return `${x},${y},${z}`;
+  }
+
+  has(x: number, y: number, z: number): boolean {
+    return this.cells.has(VoxelSculpt.key(x, y, z));
+  }
+
+  set(x: number, y: number, z: number, c: ColorFn): void {
+    const col = typeof c === 'number' ? c : c(x, y, z);
+    if (col === null) return;
+    this.cells.set(VoxelSculpt.key(x, y, z), { x, y, z, c: col });
+  }
+
+  remove(x: number, y: number, z: number): void {
+    this.cells.delete(VoxelSculpt.key(x, y, z));
+  }
+
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, c: ColorFn): void {
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) this.set(x, y, z, c);
+  }
+
+  /** Voxels whose centers fall inside the ellipsoid; `keep` optionally clips it. */
+  ellipsoid(
+    cx: number,
+    cy: number,
+    cz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    c: ColorFn,
+    keep?: (x: number, y: number, z: number) => boolean,
+  ): void {
+    for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+        for (let z = Math.floor(cz - rz); z <= Math.ceil(cz + rz); z++) {
+          const dx = (x - cx) / rx;
+          const dy = (y - cy) / ry;
+          const dz = (z - cz) / rz;
+          if (dx * dx + dy * dy + dz * dz > 1) continue;
+          if (keep && !keep(x, y, z)) continue;
+          this.set(x, y, z, c);
+        }
+      }
+    }
+  }
+
+  /** Recolor the outermost voxel along an axis ('+x' = front surface, '+z' = near side, ...). */
+  paint(axis: '+x' | '-x' | '+z' | '-z' | '+y', a: number, b: number, c: number, raise = 0): void {
+    const sign = axis[0] === '+' ? 1 : -1;
+    for (let i = 0; i <= 40; i++) {
+      const t = sign * (20 - i);
+      const [x, y, z] = axis[1] === 'x' ? [t, a, b] : axis[1] === 'z' ? [a, b, t] : [a, t, b];
+      if (!this.has(x, y, z)) continue;
+      this.set(x, y, z, c);
+      for (let k = 1; k <= raise; k++) {
+        const d = sign * k;
+        if (axis[1] === 'x') this.set(x + d, y, z, c);
+        else if (axis[1] === 'z') this.set(x, y, z + d, c);
+        else this.set(x, y + d, z, c);
+      }
+      return;
+    }
+  }
+
+  /** Surface voxels only (interior culled), converted to the y-down grid voxelMesh expects. */
+  voxels(): Voxel[] {
+    const out: Voxel[] = [];
+    for (const v of this.cells.values()) {
+      const { x, y, z } = v;
+      const buried =
+        this.has(x + 1, y, z) &&
+        this.has(x - 1, y, z) &&
+        this.has(x, y + 1, z) &&
+        this.has(x, y - 1, z) &&
+        this.has(x, y, z + 1) &&
+        this.has(x, y, z - 1);
+      if (!buried) out.push({ x, y: -y, z, c: v.c });
+    }
+    return out;
+  }
 }
 
 export function lambert(emissive = 0x000000): THREE.MeshLambertMaterial {
