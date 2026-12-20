@@ -9,8 +9,9 @@ import { biomeForRound } from '../world/Biomes';
 import type { DirtGrid } from '../world/DirtGrid';
 import { DirtRenderer } from './DirtRenderer';
 import { Particles } from './Particles';
-import { Popups, textVoxels } from './VoxelText';
-import { lambert, spriteMesh, unitBox, voxelMesh } from './VoxelModel';
+import { Popups } from './VoxelText';
+import { lambert, spriteMesh, unitBox } from './VoxelModel';
+import logoUrl from '../assets/logo.png';
 import { FLOWER_BIG, FLOWER_SMALL } from './models/sprites';
 import { EnemyView, HeroView, PickupView, PumpView, RockView, type View } from './Views';
 import { CowUfoView } from './CowUfoView';
@@ -278,15 +279,26 @@ export class Renderer implements Effects {
   }
 
   private buildLogo(): void {
-    const grad = [0xfff27a, 0xffd23a, 0xffb020, 0xff8a1a, 0xf05a1a, 0xd83a1a, 0xb02414];
-    const make = (text: string, y: number, size: number): void => {
-      const mesh = voxelMesh(textVoxels(text, 3, (row) => grad[row]), size, lambert(0x3a1800));
-      mesh.castShadow = false;
-      mesh.position.set(0, y, 2.2);
-      this.logo.add(mesh);
-    };
-    make('DiG-DuG', 4.6, 0.2);
-    make('DeePeR', 2.6, 0.24);
+    const mat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    mesh.position.set(0, 3.55, 2.2);
+    mesh.frustumCulled = false;
+    this.logo.add(mesh);
+
+    new THREE.TextureLoader().load(logoUrl, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+      mat.map = tex;
+      mat.needsUpdate = true;
+      const img = tex.image as { width: number; height: number };
+      const width = 9.4;
+      mesh.scale.set(width, width / (img.width / img.height), 1);
+    });
+
     const dim = new THREE.Mesh(
       new THREE.PlaneGeometry(80, 50),
       new THREE.MeshBasicMaterial({ color: 0x05060f, transparent: true, opacity: 0.5, depthWrite: false }),
@@ -421,12 +433,6 @@ export class Renderer implements Effects {
     const title = s.mode === 'title';
     this.logo.visible = title;
     if (this.titleDim) this.titleDim.visible = title;
-    if (title) {
-      this.logo.children.forEach((m, i) => {
-        m.position.y = (i === 0 ? 4.6 : 2.6) + Math.sin(this.frame * 0.03 + i) * 0.15;
-        m.rotation.y = Math.sin(this.frame * 0.015 + i * 0.5) * 0.18;
-      });
-    }
 
     const od = s.overdrive > 0;
     this.hero.update(s.player, alpha, tick, od);

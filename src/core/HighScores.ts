@@ -10,12 +10,12 @@ export const MAX_SCORES = 10;
 const DEFAULTS: ScoreEntry[] = [
   { name: 'DIG', score: 10000, round: 5 },
   { name: 'DUG', score: 8000, round: 4 },
-  { name: 'DPR', score: 6000, round: 4 },
-  { name: 'PRC', score: 5000, round: 3 },
+  { name: 'DEE', score: 6000, round: 4 },
+  { name: 'PER', score: 5000, round: 3 },
   { name: 'KHC', score: 4000, round: 3 },
   { name: 'HRH', score: 3000, round: 2 },
-  { name: 'DOH', score: 2500, round: 2 },
-  { name: 'ZZT', score: 2000, round: 2 },
+  { name: 'PRC', score: 2500, round: 2 },
+  { name: 'DOH', score: 2000, round: 2 },
   { name: 'PRL', score: 1500, round: 1 },
   { name: 'JAM', score: 1000, round: 1 },
 ];
