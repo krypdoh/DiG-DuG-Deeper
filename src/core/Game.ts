@@ -43,6 +43,7 @@ import {
 } from '../world/BonusRounds';
 import { Renderer, type SceneState } from '../render/Renderer';
 import { HUD } from '../ui/HUD';
+import { CowUfo } from '../entities/CowUfo';
 
 const HI_KEY = 'digdugdeeper.hiscore';
 const COMBO_WINDOW = 150;
@@ -65,6 +66,10 @@ const ENTRY_TIMEOUT_TICKS = 60 * 45;
 const MOON_CLICKS = 10;
 /** Longest pause (ms) between moon clicks that still counts as "in a row". */
 const MOON_CLICK_GAP = 1500;
+/** Chance a cow/UFO gag plays at the start of a normal round. */
+const COW_UFO_CHANCE = 0.05;
+/** C-C-C must land inside this many ticks from round start (10s at 60Hz). */
+const COW_UFO_WINDOW = 600;
 
 /** Owns the simulation, the state machine (Title, Ready, Playing, Dying, RoundClear, GameOver) and scoring. */
 export class Game implements GameCtx, SceneState {
@@ -75,6 +80,7 @@ export class Game implements GameCtx, SceneState {
   rocks: Rock[] = [];
   pickups: Pickup[] = [];
   bonusKind: BonusKind | null = null;
+  readonly cowUfo = new CowUfo();
   private buriedGems: GemSpawn[] = [];
   round = 1;
   tick = 0;
@@ -131,6 +137,11 @@ export class Game implements GameCtx, SceneState {
   private lastRank = -1;
   private readonly renderer: Renderer;
   private readonly hud: HUD;
+  private cowCStreak = 0;
+  private cowWindowUntil = -1;
+  private cowPlayed = false;
+  /** DEV override for the 5% roll; null uses COW_UFO_CHANCE. */
+  debugCowChance: number | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -274,6 +285,7 @@ export class Game implements GameCtx, SceneState {
     this.setMode('title');
     this.round = 1;
     this.clearBonus();
+    this.cowUfo.reset();
     this.loadRound();
     this.player.state = 'hidden';
     audio.playMusic('title');
@@ -325,6 +337,7 @@ export class Game implements GameCtx, SceneState {
     this.intro = true;
     this.introAcc = 0;
     this.setMode('ready');
+    this.armCowUfo();
     audio.playMusic('roundStart');
   }
 
@@ -384,6 +397,7 @@ export class Game implements GameCtx, SceneState {
     this.overdrive = layout.startOverdrive ? layout.spec.duration + 120 : 0;
     this.player.spawn(layout.spawnX, layout.spawnY, LEFT);
     this.intro = false;
+    this.disarmCowUfo();
     this.setMode('bonusReady');
     audio.playMusic(layout.startOverdrive ? 'overdrive' : 'roundStart');
     audio.sfx('bonus');
@@ -518,6 +532,7 @@ export class Game implements GameCtx, SceneState {
         }
         break;
     }
+    this.tickCowUfo();
     this.renderer.tick();
     input.consume();
   }
@@ -891,6 +906,50 @@ export class Game implements GameCtx, SceneState {
   debugStartBonus(kind?: BonusKind): void {
     const next = kind ?? bonusAfterClear(this.round) ?? 'harvest';
     this.startBonus(next);
+  }
+
+  /** DEV: start the cow/UFO gag immediately if this is a normal round. */
+  debugForceCowUfo(): void {
+    this.beginCowUfo();
+  }
+
+  /** Arm the 5% roll and the 10s C-C-C window for a normal round start. */
+  private armCowUfo(): void {
+    this.cowUfo.reset();
+    this.cowCStreak = 0;
+    this.cowPlayed = false;
+    this.cowWindowUntil = this.tick + COW_UFO_WINDOW;
+    const chance = this.debugCowChance ?? COW_UFO_CHANCE;
+    if (Math.random() < chance) this.beginCowUfo();
+  }
+
+  private disarmCowUfo(): void {
+    this.cowUfo.reset();
+    this.cowCStreak = 0;
+    this.cowPlayed = false;
+    this.cowWindowUntil = -1;
+  }
+
+  private beginCowUfo(): void {
+    if (this.cowPlayed || this.bonusKind) return;
+    if (this.mode !== 'ready' && this.mode !== 'playing' && this.mode !== 'dying') return;
+    this.cowPlayed = true;
+    this.cowUfo.start();
+  }
+
+  private tickCowUfo(): void {
+    if (this.bonusKind) return;
+    const live = this.mode === 'ready' || this.mode === 'playing' || this.mode === 'dying' || this.mode === 'roundClear';
+    if (!live) return;
+    if (this.tick <= this.cowWindowUntil) {
+      for (const code of this.input.pressedCodes) {
+        if (code === 'KeyC') {
+          this.cowCStreak++;
+          if (this.cowCStreak >= 3) this.beginCowUfo();
+        } else this.cowCStreak = 0;
+      }
+    } else this.cowCStreak = 0;
+    this.cowUfo.update();
   }
 
   /** Uncover buried gems whose cell is now open from digging or a falling rock. */

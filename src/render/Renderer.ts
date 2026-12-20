@@ -13,6 +13,8 @@ import { Popups, textVoxels } from './VoxelText';
 import { lambert, spriteMesh, unitBox, voxelMesh } from './VoxelModel';
 import { FLOWER_BIG, FLOWER_SMALL } from './models/sprites';
 import { EnemyView, HeroView, PickupView, PumpView, RockView, type View } from './Views';
+import { CowUfoView } from './CowUfoView';
+import type { CowUfo } from '../entities/CowUfo';
 
 export interface SceneState {
   readonly mode: GameMode;
@@ -24,6 +26,7 @@ export interface SceneState {
   readonly enemies: readonly Enemy[];
   readonly rocks: readonly Rock[];
   readonly pickups: readonly Pickup[];
+  readonly cowUfo: CowUfo;
 }
 
 const TILT = THREE.MathUtils.degToRad(17);
@@ -44,6 +47,7 @@ export class Renderer implements Effects {
   private readonly enemyViews = new Map<Enemy, EnemyView>();
   private readonly rockViews = new Map<Rock, RockView>();
   private readonly pickupViews = new Map<Pickup, PickupView>();
+  private readonly cowUfoView = new CowUfoView();
   private readonly flowers = new THREE.Group();
   private readonly logo = new THREE.Group();
   private readonly stars: THREE.InstancedMesh;
@@ -105,7 +109,7 @@ export class Renderer implements Effects {
 
     this.dirtView = new DirtRenderer(dirt);
     this.scene.add(this.dirtView.group);
-    this.scene.add(this.particles.mesh, this.popups.group, this.hero.root, this.pump.root, this.flowers, this.logo);
+    this.scene.add(this.particles.mesh, this.popups.group, this.hero.root, this.pump.root, this.flowers, this.logo, this.cowUfoView.root);
 
     this.stars = this.buildSky();
     const shootMat = new THREE.MeshBasicMaterial({ color: 0xfff6d0, transparent: true, opacity: 0 });
@@ -434,6 +438,7 @@ export class Renderer implements Effects {
     for (const [r, v] of this.rockViews) v.update(r, alpha);
     this.syncMap(this.pickupViews, s.pickups, (p) => new PickupView(p));
     for (const [p, v] of this.pickupViews) v.update(p, tick);
+    this.cowUfoView.update(s.cowUfo, alpha, tick);
 
     const m = new THREE.Matrix4();
     this.starData.forEach((d, i) => {

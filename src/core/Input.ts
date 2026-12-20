@@ -25,6 +25,7 @@ export class Input {
   private firePressLatch = false;
   private edges = new Set<string>();
   private typedChars: string[] = [];
+  private downCodes: string[] = [];
   onAnyKey: (() => void) | null = null;
 
   constructor(target: Window = window) {
@@ -43,6 +44,7 @@ export class Input {
     // Swallow browser shortcuts (Ctrl+D, Ctrl+S, space scroll...) while playing.
     if (gameKey || e.ctrlKey) e.preventDefault();
     this.onAnyKey?.();
+    if (!e.repeat) this.downCodes.push(code);
     if (ARROWS.has(code)) this.edges.add(code);
     if (e.key.length === 1 && /[a-z0-9]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       this.typedChars.push(e.key.toUpperCase());
@@ -85,10 +87,15 @@ export class Input {
   get typed(): readonly string[] {
     return this.typedChars;
   }
+  /** Non-repeat keydown codes since the last tick, in press order. */
+  get pressedCodes(): readonly string[] {
+    return this.downCodes;
+  }
   /** Called at the end of each simulation tick. */
   consume(): void {
     this.firePressLatch = false;
     this.edges.clear();
     this.typedChars = [];
+    this.downCodes = [];
   }
 }
