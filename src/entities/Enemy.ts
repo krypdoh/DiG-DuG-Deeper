@@ -72,6 +72,12 @@ export class Enemy extends Entity {
   private gty = 0;
   /** Ghost's center has been inside dirt at least once. */
   private seenDirt = false;
+  /** Tunnel cells of the cave this ghost left, so it does not hunt back home. */
+  private originNet = new Set<number>();
+  /** True when the cave just left does not walk to Dig Dug. */
+  private originIsolated = true;
+  private originC = 0;
+  private originR = 0;
   private deflateT = 0;
   private popT = 0;
   private isHooked = false;
@@ -106,6 +112,8 @@ export class Enemy extends Entity {
     this.wantGhost = false;
     this.freezeT = 0;
     this.seenDirt = false;
+    this.originNet.clear();
+    this.originIsolated = true;
     this.stayGhost = false;
     this.patrolT = 0;
     this.ghostWaitT = 0;
@@ -452,7 +460,7 @@ export class Enemy extends Entity {
 
   /** Light pack cap so the whole cave does not ghost at once on early rounds. */
   private canGhostNow(ctx: GameCtx): boolean {
-    const busy = ctx.enemies.filter((e) => e.state === 'ghost' || e.wantGhost).length;
+    const busy = ctx.enemies.filter((e) => e.state === 'ghost').length;
     const maxAtOnce = ctx.roundT > 60 * 40 || ctx.round >= 8 ? 2 : 1;
     return busy < maxAtOnce;
   }
@@ -484,8 +492,21 @@ export class Enemy extends Entity {
     this.seenDirt = false;
     this.wantGhost = false;
     this.ghostWaitT = 0;
+    this.originC = Math.round(this.x / CELL);
+    this.originR = Math.round(this.y / CELL);
+    this.originNet = this.explore(ctx, this.originC, this.originR, () => 0).seen;
+    this.originIsolated = !this.tunnelReachesHero(ctx);
     if (this.fleeing) this.retargetFlee(ctx);
     else this.aimHunt(ctx);
+  }
+
+  /** Cells of a disconnected cave the ghost just left, which it must not re-enter. */
+  private skipOriginCell(c: number, r: number): boolean {
+    const k = r * COLS + c;
+    if (!this.originNet.has(k)) return false;
+    if (this.originIsolated) return true;
+    // Pit follow: leave the start cell, then the connected tunnel may be entered again.
+    return (c === this.originC && r === this.originR && this.cellOverlap(this.x, this.y, c * CELL, r * CELL) > 0);
   }
 
   /**
@@ -556,13 +577,17 @@ export class Enemy extends Entity {
     const p = ctx.player;
     const [hx, hy] = this.heroCell(ctx);
     // Prefer the hero's own cell so a ghost can enter the mouth he is standing in.
-    if (this.openCell(ctx, hx, hy) && Math.hypot(hx - this.x, hy - this.y) < CELL * 4) {
+    if (
+      this.openCell(ctx, hx, hy) &&
+      !this.skipOriginCell(hx / CELL, hy / CELL) &&
+      Math.hypot(hx - this.x, hy - this.y) < CELL * 4
+    ) {
       this.gtx = hx;
       this.gty = hy;
       return;
     }
     const mouth = this.nearbyMouth(ctx);
-    if (mouth && Math.hypot(p.x - this.x, p.y - this.y) < CELL * 5) {
+    if (mouth) {
       this.gtx = mouth[0];
       this.gty = mouth[1];
       return;
@@ -585,23 +610,26 @@ export class Enemy extends Entity {
   }
 
   /**
-   * Nearest open tunnel cell that leads toward the hero. Dig Dug's own cell is
-   * allowed so the ghost does not skip the mouth he is standing in.
+   * Nearest open tunnel cell on Dig Dug's network. The cave this ghost just left
+   * is ignored so the hunt does not collapse back onto the spawn pocket.
    */
   private nearbyMouth(ctx: GameCtx): [number, number] | null {
-    const p = ctx.player;
+    const [hx, hy] = this.heroCell(ctx);
+    if (!this.openCell(ctx, hx, hy)) return null;
+    const heroNet = this.explore(ctx, hx / CELL, hy / CELL, () => 0).seen;
     let best: [number, number] | null = null;
     let bestD = Infinity;
-    for (let r = 1; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const x = c * CELL;
-        const y = r * CELL;
-        if (!this.openCell(ctx, x, y)) continue;
-        const d = Math.hypot(x - this.x, y - this.y) + 0.35 * Math.hypot(x - p.x, y - p.y);
-        if (d < bestD) {
-          bestD = d;
-          best = [x, y];
-        }
+    for (const k of heroNet) {
+      const c = k % COLS;
+      const r = (k - c) / COLS;
+      if (this.skipOriginCell(c, r)) continue;
+      const x = c * CELL;
+      const y = r * CELL;
+      if (!this.openCell(ctx, x, y)) continue;
+      const d = Math.hypot(x - this.x, y - this.y);
+      if (d < bestD) {
+        bestD = d;
+        best = [x, y];
       }
     }
     return best;
@@ -656,6 +684,7 @@ export class Enemy extends Entity {
         const x = c * CELL;
         const y = r * CELL;
         if (!this.openCell(ctx, x, y)) continue;
+        if (!topOnly && this.skipOriginCell(c, r)) continue;
         const frac = this.cellOverlap(this.x, this.y, x, y);
         if (frac <= 0) continue;
         if (topOnly && !this.tunnelLeadsToTop(ctx, x, y)) continue;
@@ -721,6 +750,7 @@ export class Enemy extends Entity {
     else if (x % CELL === 0 && y % CELL === 0) this.chooseDir(ctx);
     if (!this.canMove(ctx, this.dir) && this.canMove(ctx, opposite(this.dir))) this.dir = opposite(this.dir);
     if (isHoriz(this.dir)) this.facingRight = this.dir === RIGHT;
+    this.originNet.clear();
     if (!this.fleeing && !this.tunnelReachesHero(ctx)) this.beginCavePatrol(ctx);
   }
 
@@ -744,7 +774,7 @@ export class Enemy extends Entity {
       return false;
     }
     const hit = this.bestTouchedTunnel(ctx, false);
-    if (hit && hit[2] > 0.5) {
+    if (hit && hit[2] > 0.5 && !this.skipOriginCell(hit[0] / CELL, hit[1] / CELL)) {
       this.materialize(ctx, hit[0], hit[1], null);
       return true;
     }
