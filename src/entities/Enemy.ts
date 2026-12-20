@@ -140,12 +140,13 @@ export class Enemy extends Entity {
   }
 
   /**
-   * Pookas outrun the hero in tunnels; Fygars lag. Vertical tunnels are faster,
-   * the surface is slower, and later rounds (especially 36+) speed everyone up.
+   * Early Pookas sit below the hero's walk speed so a tunnel chase is tense
+   * without being a sprint. Fygars lag. Vertical tunnels are faster, the
+   * surface is slower, and later rounds (especially 36+) speed everyone up.
    */
   speed(ctx: GameCtx): number {
     let s = this.kind === 'fygar' ? FYGAR_SPEED : POOKA_SPEED;
-    s *= 1 + Math.min(Math.max(0, ctx.round - 1), 24) * 0.022;
+    s *= 1 + Math.min(Math.max(0, ctx.round - 1), 24) * 0.018;
     s *= 1 + Math.min(ctx.roundT / (60 * 60), 1) * 0.12;
     if (ctx.round >= ROUND_DOUBLE_SPEED) s *= 2;
     if (this.state !== 'ghost' && !isHoriz(this.dir)) s *= VERT_SPEED_MUL;

@@ -38,7 +38,7 @@ The build uses relative paths, so `dist/` can be hosted from any static web serv
 
 - **Dig** tunnels through four colored layers of dirt.
 - **Biomes**: every 10 rounds the field descends through Topsoil, Clay, Stone, Geode, Crystal, and Magma. The dirt, grass, sky, and round banner change with the biome.
-- **Monsters** pace in their caves, then chase through tunnels once dug out. Pookas are faster than you; Fygars lag and stop to breathe fire. Digging is slower than walking an open tunnel.
+- **Monsters** pace in their caves, then chase through tunnels once dug out. Pookas are quicker than Fygars, which lag and stop to breathe fire. Digging is slower than walking an open tunnel.
 - **Ghosts**: if left alone, a monster becomes eyes-only and drifts through dirt toward you. Ghosts cannot be pumped, but a falling rock still crushes them, and touching one is fatal.
 - **Pump** enemies until they pop. Inflated monsters freeze, and you can walk through them. Enemies popped in deeper layers are worth more, and drakes are worth double when popped horizontally.
 - **Escape**: the last monster of an early round flees to the surface and runs off the left edge. Later leftover Fygars keep hunting.

@@ -32,9 +32,9 @@ export const START_Y = 9 * CELL;
 export const PLAYER_SPEED = 0.7;
 /** Hero speed while carving new dirt; slower than walking an open tunnel. */
 export const PLAYER_DIG_SPEED = 0.46;
-export const POOKA_SPEED = 0.76;
-export const FYGAR_SPEED = 0.62;
-export const VERT_SPEED_MUL = 1.16;
+export const POOKA_SPEED = 0.46;
+export const FYGAR_SPEED = 0.38;
+export const VERT_SPEED_MUL = 1.12;
 export const SURFACE_SPEED_MUL = 0.72;
 export const GHOST_SPEED_MUL = 0.78;
 /** Arcade difficulty jump: monsters roughly double speed. */
