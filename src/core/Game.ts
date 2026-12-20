@@ -20,6 +20,7 @@ import { anyCheat, loadCheats, saveCheats, type CheatName } from './Cheats';
 import { CheatMenu } from '../ui/CheatMenu';
 import { audio, type SfxName } from './sound';
 import type { DeathCause, Effects, GameCtx, GameMode } from './types';
+import { biomeForRound } from '../world/Biomes';
 import { DirtGrid } from '../world/DirtGrid';
 import { generateLevel } from '../world/Level';
 import { Player } from '../entities/Player';
@@ -27,7 +28,8 @@ import { Enemy } from '../entities/Enemy';
 import { Pooka } from '../entities/Pooka';
 import { Fygar } from '../entities/Fygar';
 import { Rock } from '../entities/Rock';
-import { Pickup, vegetablePoints } from '../entities/Bonus';
+import { Pickup, gemPoints, vegetablePoints } from '../entities/Bonus';
+import type { GemSpawn } from '../world/Level';
 import { Renderer, type SceneState } from '../render/Renderer';
 import { HUD } from '../ui/HUD';
 
@@ -37,6 +39,12 @@ const OVERDRIVE_TICKS = 480;
 const POOKA_SHARDS = [0x9a52f0, 0xd8b8ff, 0xffa030, 0xffffff, 0x6a2ac0];
 const FYGAR_SHARDS = [0x22b5c9, 0x1680a0, 0xfff0c0, 0x3050d8, 0xffe14a];
 const HERO_SHARDS = [0xf4f6ff, 0x2f6df2, 0x5fe0ff, 0xffc994];
+const GEM_SHARDS: Record<string, readonly number[]> = {
+  copper: [0xc87840, 0xf0b070, 0xffffff],
+  silver: [0xd0d8e8, 0xffffff, 0x8aa0c0],
+  gold: [0xffd24a, 0xfff0a0, 0xffffff],
+  ruby: [0xff3a4a, 0xff8a90, 0xffffff],
+};
 const INITIAL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
 /** Title attract loop: title for this long, then the high score table. */
 const TITLE_TICKS = 600;
@@ -55,6 +63,7 @@ export class Game implements GameCtx, SceneState {
   enemies: Enemy[] = [];
   rocks: Rock[] = [];
   pickups: Pickup[] = [];
+  private buriedGems: GemSpawn[] = [];
   round = 1;
   tick = 0;
   overdrive = 0;
@@ -238,6 +247,7 @@ export class Game implements GameCtx, SceneState {
     this.enemies = layout.enemies.map((s) => (s.kind === 'fygar' ? new Fygar(s.x, s.y, s.dir) : new Pooka(s.x, s.y, s.dir)));
     for (const e of this.enemies) e.resetToSpawn();
     this.rocks = layout.rocks.map((r) => new Rock(r.x, r.y, r.shape));
+    this.buriedGems = layout.gems.map((g) => ({ ...g }));
     this.pickups = [];
     this.renderer.clearEffects();
   }
@@ -330,6 +340,7 @@ export class Game implements GameCtx, SceneState {
       case 'dying':
         this.player.update(this, input);
         for (const r of this.rocks) r.update(this);
+        this.revealGems();
         if (this.player.deathT === 80 && this.player.deathCause !== 'rock') {
           this.fx.shards(this.player.cx, this.player.cy, HERO_SHARDS, 50, 1.2);
         }
@@ -452,6 +463,7 @@ export class Game implements GameCtx, SceneState {
     const active = this.enemies.filter((e) => e.active);
     if (active.length === 1 && this.roundT > 180) active[0].startFlee(this);
     for (const r of this.rocks) r.update(this);
+    this.revealGems();
 
     if (p.state === 'alive') {
       for (const e of this.enemies) {
@@ -499,6 +511,24 @@ export class Game implements GameCtx, SceneState {
     this.ghostCd = Math.max(90, Math.round(360 - this.round * 15 - minutes * 120 + Math.random() * 120));
   }
 
+  /** Uncover buried gems whose cell is now open from digging or a falling rock. */
+  private revealGems(): void {
+    if (!this.buriedGems.length) return;
+    const left: GemSpawn[] = [];
+    for (const g of this.buriedGems) {
+      const c = Math.round(g.x / CELL);
+      const r = Math.round(g.y / CELL);
+      if (!this.dirt.cellOpen(c, r)) {
+        left.push(g);
+        continue;
+      }
+      const gem = new Pickup('gem', g.x, g.y, 1, this.round, g.stratum);
+      this.pickups.push(gem);
+      this.fx.shards(gem.cx, gem.cy, GEM_SHARDS[gem.gem] ?? GEM_SHARDS.gold, 18, 0.8);
+    }
+    this.buriedGems = left;
+  }
+
   private updatePickups(): void {
     const p = this.player;
     if (!this.pickSpawned && ((this.pops >= 1 && this.roundT > 480) || this.roundT > 1500)) this.spawnPick();
@@ -510,6 +540,12 @@ export class Game implements GameCtx, SceneState {
           this.award(vegetablePoints(this.round), k.cx, k.cy - 4, 0x9cff8a);
           audio.sfx('bonus');
           this.fx.shards(k.cx, k.cy, [0xffe14a, 0x9cff8a, 0xffffff], 30, 1);
+        } else if (k.kind === 'gem') {
+          const pts = gemPoints(k.gemStratum);
+          const color = k.gem === 'ruby' ? 0xff6a7a : k.gem === 'gold' ? 0xffe14a : k.gem === 'silver' ? 0xd0d8e8 : 0xf0b070;
+          this.award(pts, k.cx, k.cy - 4, color);
+          audio.sfx('gem');
+          this.fx.shards(k.cx, k.cy, GEM_SHARDS[k.gem] ?? GEM_SHARDS.gold, 28, 1.1);
         } else {
           this.overdrive = OVERDRIVE_TICKS;
           audio.sfx('powerup');
@@ -549,6 +585,7 @@ export class Game implements GameCtx, SceneState {
     hud.setScore(this.score);
     hud.setHigh(this.hi);
     hud.setRound(this.round);
+    hud.setBiome(biomeForRound(this.round).name);
     hud.setLives(this.mode === 'title' ? 2 : Math.max(0, this.lives - 1));
     hud.setCombo(this.combo, this.mode === 'playing' && this.tick - this.lastPopTick < COMBO_WINDOW);
     hud.setOverdrive(this.overdrive / OVERDRIVE_TICKS);
@@ -567,7 +604,10 @@ export class Game implements GameCtx, SceneState {
         hud.message(null);
         break;
       case 'ready':
-        hud.message(this.intro ? `ROUND ${this.round}` : 'PLAYER 1', 'READY!');
+        hud.message(
+          this.intro ? `ROUND ${this.round}` : 'PLAYER 1',
+          this.intro ? biomeForRound(this.round).name : 'READY!',
+        );
         break;
       case 'playing':
         hud.message(this.paused ? 'PAUSED' : null, this.paused ? 'P TO RESUME' : null);

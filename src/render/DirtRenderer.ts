@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CELL, COLS, DIRT_TOP_ROW, ROWS, SUB } from '../core/constants';
+import { biomeForRound } from '../world/Biomes';
 import { DirtGrid, SH, SW } from '../world/DirtGrid';
 import { shade, unitBox } from './VoxelModel';
 
@@ -21,24 +22,6 @@ const K = 4 / SUB;
 const TOP_SY = (DIRT_TOP_ROW * CELL) / SUB;
 const DIRT_SH = SH - TOP_SY;
 
-/** Stratum palettes; rounds cycle through sets like the arcade's color changes. */
-const PALETTE_SETS: number[][] = [
-  [0xf2c23a, 0xe8841e, 0xc8461c, 0x80261a],
-  [0xd8b47a, 0xb8843c, 0x8a5a2a, 0x5a3420],
-  [0xe8a0c0, 0xc06ab0, 0x8a3a9a, 0x4a2068],
-  [0x9adc6a, 0x50a85a, 0x2e7a64, 0x1e4a5a],
-  // Stone: light gray down to dark gray.
-  [0xd2d2d6, 0xa4a4aa, 0x76767c, 0x4a4a50],
-];
-/** Rounds 7, 17, 27...: one stratum per rainbow color, top to bottom. */
-const RAINBOW = [0xff3b30, 0xff8c1a, 0xffd60a, 0x34c759, 0x0a84ff, 0x4b3bd8, 0xa64fe0];
-const GRASS = 0x46c24a;
-
-export function strataColors(round: number): number[] {
-  if (round % 10 === 7) return RAINBOW;
-  return PALETTE_SETS[(round - 1) % PALETTE_SETS.length];
-}
-
 function hash(a: number, b: number, c: number): number {
   let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -59,7 +42,8 @@ export class DirtRenderer {
   private readonly m = new THREE.Matrix4();
   private readonly zero = new THREE.Matrix4().makeScale(0, 0, 0);
   private stratumOfSub = new Uint8Array(SW * SH);
-  colors: number[] = PALETTE_SETS[0];
+  colors: number[] = [...biomeForRound(1).strata];
+  private readonly bedrock: THREE.Mesh;
 
   constructor(private readonly dirt: DirtGrid) {
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
@@ -85,13 +69,13 @@ export class DirtRenderer {
     this.group.add(this.back);
 
     // Bedrock lip under the field.
-    const bed = new THREE.Mesh(
+    this.bedrock = new THREE.Mesh(
       new THREE.BoxGeometry(COLS + 0.5, 0.35, DEPTH + 0.2),
-      new THREE.MeshLambertMaterial({ color: 0x2a2228 }),
+      new THREE.MeshLambertMaterial({ color: biomeForRound(1).bedrock }),
     );
-    bed.position.set(0, -ROWS / 2 - 0.175, 0);
-    bed.receiveShadow = true;
-    this.group.add(bed);
+    this.bedrock.position.set(0, -ROWS / 2 - 0.175, 0);
+    this.bedrock.receiveShadow = true;
+    this.group.add(this.bedrock);
   }
 
   private stratumAt(sx: number, sy: number): number {
@@ -108,9 +92,14 @@ export class DirtRenderer {
 
   /** Rebuild everything (new round or palette). */
   rebuild(round: number): void {
-    this.colors = strataColors(round);
+    const biome = biomeForRound(round);
+    this.colors = [...biome.strata];
+    (this.bedrock.material as THREE.MeshLambertMaterial).color.setHex(biome.bedrock);
     const col = new THREE.Color();
     const ctx = this.backCanvas.getContext('2d')!;
+    const darkCut = biome.flecks ? 0.88 : 0.955;
+    const brightCut = biome.flecks ? 0.08 : 0.03;
+    const brightAmt = biome.flecks ? 1.45 : 1.25;
     for (let sy = TOP_SY; sy < SH; sy++) {
       for (let sx = 0; sx < SW; sx++) {
         const s = this.stratumAt(sx, sy);
@@ -118,10 +107,10 @@ export class DirtRenderer {
         const base = this.colors[s];
         const r = hash(Math.floor(sx / K), Math.floor(sy / K), round);
         let c = shade(base, 0.9 + r * 0.2);
-        if (r > 0.955) c = shade(base, 0.62);
-        else if (r < 0.03) c = shade(base, 1.25);
+        if (r > darkCut) c = shade(base, 0.62);
+        else if (r < brightCut) c = shade(base, brightAmt);
         const dy = sy - TOP_SY;
-        if (dy < K || (dy < 2 * K && hash(Math.floor(sx / K), 7, round) > 0.55)) c = shade(GRASS, 0.9 + r * 0.25);
+        if (dy < K || (dy < 2 * K && hash(Math.floor(sx / K), 7, round) > 0.55)) c = shade(biome.grass, 0.9 + r * 0.25);
         for (let l = 0; l < LAYERS; l++) {
           const i = this.index(sx, sy, l);
           const lc = l === LAYERS - 1 ? c : shade(c, 0.82 + hash(sx, sy, l) * 0.12);

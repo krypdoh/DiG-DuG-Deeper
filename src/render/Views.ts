@@ -6,7 +6,7 @@ import type { Player } from '../entities/Player';
 import type { Pickup } from '../entities/Bonus';
 import type { Rock } from '../entities/Rock';
 import { lambert, spriteMesh, spriteVoxels, unitBox, voxelMesh, type Voxel } from './VoxelModel';
-import { DRAKE_EYES, HARPOON_TIP, PICK, PUFF_EYES, VEGETABLE_SPRITES, haloOf } from './models/sprites';
+import { DRAKE_EYES, GEM_SPRITES, HARPOON_TIP, PICK, PUFF_EYES, VEGETABLE_SPRITES, haloOf } from './models/sprites';
 import { DRAKE_MOUTH, drakeVoxels, heroVoxels, puffVoxels } from './models/characters';
 
 /** World units per pixel of the ghost-eye sprites. */
@@ -524,20 +524,23 @@ export class PickupView implements View {
   readonly root = new THREE.Group();
   private readonly mat: THREE.MeshLambertMaterial;
   private readonly isPick: boolean;
+  private readonly isGem: boolean;
 
   constructor(p: Pickup) {
     this.isPick = p.kind === 'overdrive';
+    this.isGem = p.kind === 'gem';
     this.mat = lambert(this.isPick ? 0x401030 : 0x000000);
-    const sprite = this.isPick ? PICK : VEGETABLE_SPRITES[p.veg];
-    this.root.add(spriteMesh(sprite, 0.075, this.mat, 5));
+    const sprite = this.isPick ? PICK : this.isGem ? GEM_SPRITES[p.gem] : VEGETABLE_SPRITES[p.veg];
+    this.root.add(spriteMesh(sprite, this.isGem ? 0.07 : 0.075, this.mat, 5));
   }
 
   update(p: Pickup, tick: number): void {
     this.root.visible = p.visible && !p.expired;
     const [x, y] = interp(p, 1);
     this.root.position.set(x, y + Math.sin(tick * 0.08) * 0.06, 0.05);
-    this.root.rotation.y = this.isPick ? tick * 0.06 : Math.sin(tick * 0.05) * 0.5;
+    this.root.rotation.y = this.isPick || this.isGem ? tick * 0.06 : Math.sin(tick * 0.05) * 0.5;
     if (this.isPick) this.mat.emissive.setHex(tick % 20 < 10 ? 0x601848 : 0x300a28);
+    else if (this.isGem) this.mat.emissive.setHex(tick % 24 < 12 ? 0x403010 : 0x181008);
   }
 
   dispose(): void {

@@ -5,6 +5,7 @@ import type { Enemy } from '../entities/Enemy';
 import type { Pickup } from '../entities/Bonus';
 import type { Player } from '../entities/Player';
 import type { Rock } from '../entities/Rock';
+import { biomeForRound } from '../world/Biomes';
 import type { DirtGrid } from '../world/DirtGrid';
 import { DirtRenderer } from './DirtRenderer';
 import { Particles } from './Particles';
@@ -53,9 +54,12 @@ export class Renderer implements Effects {
   private slowFrames = 0;
   private sampledFrames = 0;
   private flowerRound = -1;
+  private biomeRound = -1;
   private moon: THREE.Object3D | null = null;
   private shakeAmt = 0;
   private frame = 0;
+  private skyCanvas: HTMLCanvasElement | null = null;
+  private skyTex: THREE.CanvasTexture | null = null;
 
   constructor(canvas: HTMLCanvasElement, dirt: DirtGrid) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -97,21 +101,40 @@ export class Renderer implements Effects {
     window.addEventListener('resize', () => this.resize());
   }
 
+  private paintSky(round: number): void {
+    const canvas = this.skyCanvas;
+    const tex = this.skyTex;
+    if (!canvas || !tex) return;
+    const g = canvas.getContext('2d')!;
+    const stops = biomeForRound(round).sky;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, stops[0]);
+    grad.addColorStop(0.45, stops[1]);
+    grad.addColorStop(0.62, stops[2]);
+    grad.addColorStop(0.7, stops[3]);
+    grad.addColorStop(1, stops[4]);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 4, 256);
+    tex.needsUpdate = true;
+  }
+
+  private syncBiome(round: number): void {
+    if (round === this.biomeRound) return;
+    this.biomeRound = round;
+    const biome = biomeForRound(round);
+    this.scene.background = new THREE.Color(biome.background);
+    this.paintSky(round);
+  }
+
   private buildSky(): THREE.InstancedMesh {
     const c = document.createElement('canvas');
     c.width = 4;
     c.height = 256;
-    const g = c.getContext('2d')!;
-    const grad = g.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#04050f');
-    grad.addColorStop(0.45, '#10163a');
-    grad.addColorStop(0.62, '#2a1d52');
-    grad.addColorStop(0.7, '#0a0710');
-    grad.addColorStop(1, '#05040a');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 4, 256);
+    this.skyCanvas = c;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    this.skyTex = tex;
+    this.paintSky(1);
     const sky = new THREE.Mesh(new THREE.PlaneGeometry(120, 80), new THREE.MeshBasicMaterial({ map: tex, depthWrite: false }));
     sky.position.set(0, 4, -14);
     this.scene.add(sky);
@@ -300,6 +323,7 @@ export class Renderer implements Effects {
     this.frame++;
     this.adaptQuality();
     const tick = s.tick;
+    this.syncBiome(s.round);
     this.dirtView.sync(s.round);
     this.syncFlowers(s.round);
 

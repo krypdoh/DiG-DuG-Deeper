@@ -1,4 +1,4 @@
-import { CELL, COLS, DOWN, LEFT, RIGHT, ROWS, UP, type Dir } from '../core/constants';
+import { CELL, COLS, DIRT_TOP_ROW, DOWN, LEFT, RIGHT, ROWS, UP, stratumOfRow, type Dir } from '../core/constants';
 import { Rng } from '../core/rng';
 import type { DirtGrid } from './DirtGrid';
 
@@ -11,9 +11,16 @@ export interface EnemySpawn {
   dir: Dir;
 }
 
+export interface GemSpawn {
+  x: number;
+  y: number;
+  stratum: number;
+}
+
 export interface LevelLayout {
   enemies: EnemySpawn[];
   rocks: { x: number; y: number; shape: number }[];
+  gems: GemSpawn[];
 }
 
 /** Number of boulder models (see RockView). */
@@ -110,5 +117,30 @@ export function generateLevel(round: number, dirt: DirtGrid): LevelLayout {
     }
   }
 
-  return { enemies, rocks };
+  const gems: GemSpawn[] = [];
+  const GEM_COUNT = 4;
+  const farFromGems = (c: number, r: number): boolean =>
+    gems.every((g) => Math.max(Math.abs(g.x / CELL - c), Math.abs(g.y / CELL - r)) >= 2);
+  const tryPlaceGem = (preferStratum: number | null): boolean => {
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const c = rng.int(0, COLS - 1);
+      const r = rng.int(DIRT_TOP_ROW + 1, ROWS - 2);
+      if (preferStratum !== null && stratumOfRow(r) !== preferStratum) continue;
+      if (c === SHAFT_COL && r <= CENTER_ROW + 1) continue;
+      if (c * CELL === 6 * CELL && r * CELL === 9 * CELL) continue;
+      if (blocked[r * COLS + c] || dirt.cellOpen(c, r)) continue;
+      if (!farFromGems(c, r)) continue;
+      gems.push({ x: c * CELL, y: r * CELL, stratum: stratumOfRow(r) });
+      blocked[r * COLS + c] = 1;
+      return true;
+    }
+    return false;
+  };
+  // One gem per depth band when the dirt allows it, then fill any gaps.
+  for (let s = 0; s < GEM_COUNT; s++) tryPlaceGem(s);
+  while (gems.length < GEM_COUNT && tryPlaceGem(null)) {
+    /* keep filling */
+  }
+
+  return { enemies, rocks, gems };
 }

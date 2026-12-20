@@ -37,8 +37,10 @@ The build uses relative paths, so `dist/` can be hosted from any static web serv
 ## Gameplay
 
 - **Dig** tunnels through four colored layers of dirt.
+- **Biomes**: every 10 rounds the field descends through Topsoil, Clay, Stone, Geode, Crystal, and Magma. The dirt, grass, sky, and round banner change with the biome.
 - **Pump** enemies until they pop. Enemies popped in deeper layers are worth more, and drakes are worth double when popped horizontally.
 - **Rocks** fall when you dig out from under them. Crushing several enemies with one rock scores big.
+- **Gems**: four gems are buried in each round. They appear when you dig or drop a rock through their cell. Deeper gems are worth 100, 200, 400, or 800.
 - **Combos**: pop enemies in quick succession for a score multiplier of up to x8.
 - **Bonus vegetable**: appears in the center of the field after two rocks have fallen.
 - **Overdrive**: grab the guitar pick power-up for a longer, piercing pump that hooks every enemy in line, with its own shred soundtrack.
@@ -52,7 +54,7 @@ src/
   main.ts        entry point
   core/          game loop, state machine, input, constants
   entities/      player, pump, enemies, rocks, pickups
-  world/         dirt grid and level generation
+  world/         dirt grid, biomes, and level generation
   render/        Three.js renderer, voxel models, particles
   ui/            HUD overlay and pixel font
   audio/         synthesized heavy-guitar music and sound effects

@@ -1,5 +1,5 @@
 import type { Sprite } from '../VoxelModel';
-import type { VegetableName } from '../../entities/Bonus';
+import type { GemName, VegetableName } from '../../entities/Bonus';
 import { HERO_COLORS } from './characters';
 
 // All sprites face right; views mirror them for left.
@@ -119,6 +119,15 @@ export const VEGETABLE_SPRITES: Record<VegetableName, Sprite> = {
     palette: { L: 0x2ab83c, X: 0xf0b820, H: 0xa86a10 },
     rows: ['.L.L.L...', '..LLL....', '.XXXXX...', 'XHXHXHX..', 'XXXXXXX..', 'XHXHXHX..', 'XXXXXXX..', '.XHXHX...', '..XXX....'],
   },
+};
+
+const GEM_ROWS = ['...HH...', '..HXXH..', '.HXXXXH.', 'HXXWWXXH', 'HXXXXXXH', '.HXXXXH.', '..HXXH..', '...HH...'];
+
+export const GEM_SPRITES: Record<GemName, Sprite> = {
+  copper: { palette: { H: 0x8a4a20, X: 0xc87840, W: 0xf0c090 }, rows: GEM_ROWS },
+  silver: { palette: { H: 0x6a7888, X: 0xc8d0dc, W: 0xffffff }, rows: GEM_ROWS },
+  gold: { palette: { H: 0xb8860a, X: 0xffd24a, W: 0xfff4b0 }, rows: GEM_ROWS },
+  ruby: { palette: { H: 0x8a1020, X: 0xff3a4a, W: 0xffb0b8 }, rows: GEM_ROWS },
 };
 
 /** 2D lives icon matching the 3D miner (see characters.ts). */

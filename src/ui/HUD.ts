@@ -59,6 +59,7 @@ export class HUD {
   private readonly score: PixelLabel;
   private readonly hi: PixelLabel;
   private readonly round: PixelLabel;
+  private readonly biome: PixelLabel;
   private readonly lives: HTMLDivElement;
   private readonly combo: PixelLabel;
   private readonly odWrap: HTMLDivElement;
@@ -91,6 +92,8 @@ export class HUD {
     const right = div(this.root, 'panel right');
     new PixelLabel(right, RED, 3).set('ROUND');
     this.round = new PixelLabel(right, WHITE, 4, 'big');
+    this.biome = new PixelLabel(right, CYAN, 2);
+    this.biome.set('TOPSOIL');
     new PixelLabel(right, RED, 3, 'gap').set('LIVES');
     this.lives = div(right, 'lives');
     this.combo = new PixelLabel(right, YELLOW, 4, 'gap combo');
@@ -161,6 +164,9 @@ export class HUD {
   }
   setRound(n: number): void {
     this.round.set(String(n));
+  }
+  setBiome(name: string): void {
+    this.biome.set(name);
   }
   setLives(reserve: number): void {
     if (reserve === this.livesShown) return;

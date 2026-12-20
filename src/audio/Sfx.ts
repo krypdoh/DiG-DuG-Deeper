@@ -75,6 +75,7 @@ export class Sfx {
       case 'powerup': return this.powerup(out, t);
       case 'extraLife': return this.extraLife(out, t);
       case 'dig': return this.dig(out, t);
+      case 'gem': return this.gem(out, t);
     }
   }
 
@@ -255,5 +256,11 @@ export class Sfx {
     this.lastDig = t;
     const f = 2500 + Math.random() * 2000;
     this.noise(out, 'bandpass', f, f, t, 0.02, 0.06, 3, 0.001);
+  }
+
+  private gem(out: AudioNode, t: number): void {
+    this.tone(out, 'sine', 980, 1760, t, 0.11, 0.2);
+    this.tone(out, 'triangle', 1470, 2200, t + 0.035, 0.09, 0.1);
+    this.noise(out, 'highpass', 4200, 7400, t, 0.035, 0.7, 0.7, 0.001);
   }
 }

@@ -1,41 +1,54 @@
 import { BONUS_POINTS } from '../core/constants';
 import { Entity } from './Entity';
 
-export type PickupKind = 'vegetable' | 'overdrive';
+export type PickupKind = 'vegetable' | 'overdrive' | 'gem';
 
 export const VEGETABLES = ['carrot', 'turnip', 'mushroom', 'cucumber', 'eggplant', 'pepper', 'tomato', 'onion', 'watermelon', 'galaxian', 'pineapple'] as const;
 export type VegetableName = (typeof VEGETABLES)[number];
+
+export const GEM_KINDS = ['copper', 'silver', 'gold', 'ruby'] as const;
+export type GemName = (typeof GEM_KINDS)[number];
+export const GEM_POINTS = [100, 200, 400, 800] as const;
 
 export const vegetableForRound = (round: number): VegetableName =>
   VEGETABLES[Math.min(round - 1, VEGETABLES.length - 1)];
 export const vegetablePoints = (round: number): number =>
   BONUS_POINTS[Math.min(round - 1, BONUS_POINTS.length - 1)];
 
-/** Timed pickup: the center vegetable bonus or the Overdrive Pump guitar pick. */
+export const gemForStratum = (stratum: number): GemName =>
+  GEM_KINDS[Math.max(0, Math.min(GEM_KINDS.length - 1, stratum))] ?? 'copper';
+export const gemPoints = (stratum: number): number =>
+  GEM_POINTS[Math.max(0, Math.min(GEM_POINTS.length - 1, stratum))] ?? 100;
+
+/** Timed pickup: the center vegetable bonus, the Overdrive Pump guitar pick, or a dug-up gem. */
 export class Pickup extends Entity {
   readonly kind: PickupKind;
   readonly veg: VegetableName;
+  readonly gem: GemName;
+  readonly gemStratum: number;
   life: number;
   readonly maxLife: number;
   t = 0;
 
-  constructor(kind: PickupKind, x: number, y: number, life: number, round: number) {
+  constructor(kind: PickupKind, x: number, y: number, life: number, round: number, stratum = 0) {
     super(x, y);
     this.kind = kind;
     this.veg = vegetableForRound(round);
+    this.gemStratum = stratum;
+    this.gem = gemForStratum(stratum);
     this.life = this.maxLife = life;
   }
 
   update(): void {
     this.t++;
-    this.life--;
+    if (this.kind !== 'gem') this.life--;
   }
 
   get expired(): boolean {
     return this.life <= 0;
   }
-  /** Blink during the last two seconds. */
+  /** Blink during the last two seconds. Gems stay visible until collected. */
   get visible(): boolean {
-    return this.life > 120 || Math.floor(this.life / 6) % 2 === 0;
+    return this.kind === 'gem' || this.life > 120 || Math.floor(this.life / 6) % 2 === 0;
   }
 }
