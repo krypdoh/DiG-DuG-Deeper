@@ -3,6 +3,8 @@ import {
   COLS,
   DX,
   DY,
+  FIELD_H,
+  FIELD_W,
   FYGAR_SPEED,
   GHOST_SPEED_MUL,
   POOKA_SPEED,
@@ -16,8 +18,6 @@ import {
   type Dir,
   LEFT,
   RIGHT,
-  UP,
-  DOWN,
 } from '../core/constants';
 import type { GameCtx } from '../core/types';
 import type { EnemyKind } from '../world/Level';
@@ -65,13 +65,13 @@ export class Enemy extends Entity {
   private freezeT = 0;
   private gtx = 0;
   private gty = 0;
+  /** Persistent 45-degree heading so a ghost never slides along a tunnel axis. */
+  private ghostSx = 1;
+  private ghostSy = 1;
   /** Ghost box currently overlaps dirt. */
   private inDirt = false;
   /** Ghost's center has been inside dirt at least once. */
   private seenDirt = false;
-  /** Cell the ghost left, so a cave ghost does not rematerialize in place. */
-  private originC = 0;
-  private originR = 0;
   private deflateT = 0;
   private popT = 0;
   private isHooked = false;
@@ -414,9 +414,8 @@ export class Enemy extends Entity {
     this.ghostTravel = 0;
     this.seenDirt = false;
     this.inDirt = false;
-    this.originC = Math.round(this.x / CELL);
-    this.originR = Math.round(this.y / CELL);
     this.retarget(ctx);
+    this.aimGhostDiagonal(ctx, true);
   }
 
   /**
@@ -480,9 +479,57 @@ export class Enemy extends Entity {
       }
       return;
     }
+    this.aimGhostDiagonal(ctx, false);
+  }
+
+  /**
+   * Arcade ghosts travel on 45-degree diagonals and hold that heading so they
+   * cut across dirt. Aim beside the hero when already near his row or column,
+   * so the eyes do not settle onto his tunnel and slide in.
+   */
+  private aimGhostDiagonal(ctx: GameCtx, fresh: boolean): void {
     const p = ctx.player;
-    this.gtx = p.x;
-    this.gty = p.y;
+    let tx = p.x;
+    let ty = p.y;
+    // Close in: head for a nearby tunnel that is not the hero's cell, so the
+    // eyes enter from dirt and rematerialize where the pump can still reach.
+    if (Math.hypot(p.x - this.x, p.y - this.y) < CELL * 3) {
+      const land = this.nearbyLanding(ctx);
+      tx = land[0];
+      ty = land[1];
+    } else {
+      if (Math.abs(p.y - this.y) < CELL) ty = p.y + (this.y <= p.y ? -CELL : CELL);
+      if (Math.abs(p.x - this.x) < CELL) tx = p.x + (this.x <= p.x ? -CELL : CELL);
+    }
+    this.gtx = tx;
+    this.gty = ty;
+    const adx = tx - this.x;
+    const ady = ty - this.y;
+    if (Math.abs(adx) >= 1) this.ghostSx = adx > 0 ? 1 : -1;
+    else if (fresh) this.ghostSx = this.x > FIELD_W / 2 ? -1 : 1;
+    if (Math.abs(ady) >= 1) this.ghostSy = ady > 0 ? 1 : -1;
+    else if (fresh) this.ghostSy = this.y > FIELD_H / 2 ? -1 : 1;
+  }
+
+  /** Nearest open tunnel cell that is not sitting on the hero. */
+  private nearbyLanding(ctx: GameCtx): [number, number] {
+    const p = ctx.player;
+    let best: [number, number] = [Math.round(this.x / CELL) * CELL, Math.round(this.y / CELL) * CELL];
+    let bestD = Infinity;
+    for (let r = 1; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const x = c * CELL;
+        const y = r * CELL;
+        if (!this.openCell(ctx, x, y)) continue;
+        if (Math.hypot(x - p.x, y - p.y) < CELL * 0.75) continue;
+        const d = Math.hypot(x - this.x, y - this.y) + 0.35 * Math.hypot(x - p.x, y - p.y);
+        if (d < bestD) {
+          bestD = d;
+          best = [x, y];
+        }
+      }
+    }
+    return best;
   }
 
   /** The hero's cell, or the nearest open cell to him if he's mid-lane. */
@@ -534,24 +581,13 @@ export class Enemy extends Entity {
     const rx = Math.round(this.x);
     const ry = Math.round(this.y);
     if (!ctx.dirt.passable(rx, ry) || ctx.rockBlocks(rx, ry)) return false;
-    const c = Math.round(this.x / CELL);
-    const r = Math.round(this.y / CELL);
-    const leftOrigin = c !== this.originC || r !== this.originR;
-    // Stay ghost in the starting pocket until dirt is crossed or the ghost leaves that cell.
-    if (!this.seenDirt && !leftOrigin) return false;
-    const p = ctx.player;
+    // Stay eyes-only until the ghost has actually crossed dirt.
+    if (!this.seenDirt) return false;
     const cx = Math.round(this.x / CELL) * CELL;
     const cy = Math.round(this.y / CELL) * CELL;
-    if (this.landable(ctx, cx, cy) && Math.abs(this.x - cx) <= 2 && Math.abs(this.y - cy) <= 2) {
+    // Only solidify once the body is well inside the tunnel, not while skimming a lane.
+    if (this.landable(ctx, cx, cy) && Math.abs(this.x - cx) <= 5 && Math.abs(this.y - cy) <= 5) {
       this.materialize(ctx, cx, cy, null);
-      return true;
-    }
-    if (this.landable(ctx, rx, cy) && Math.abs(this.y - cy) <= 1) {
-      this.materialize(ctx, rx, cy, this.fleeing ? LEFT : p.x >= rx ? RIGHT : LEFT);
-      return true;
-    }
-    if (this.landable(ctx, cx, ry) && Math.abs(this.x - cx) <= 1) {
-      this.materialize(ctx, cx, ry, this.fleeing || p.y < ry ? UP : DOWN);
       return true;
     }
     return false;
@@ -559,18 +595,40 @@ export class Enemy extends Entity {
 
   private ghostMove(ctx: GameCtx): void {
     this.ghostTravel++;
-    if (this.ghostTravel % 20 === 0) this.retarget(ctx);
     const s = this.speed(ctx) * GHOST_SPEED_MUL;
-    const dx = this.gtx - this.x;
-    const dy = this.gty - this.y;
-    const d = Math.hypot(dx, dy);
-    if (dx !== 0) this.facingRight = dx > 0;
-    if (d <= s) {
-      this.x = this.gtx;
-      this.y = this.gty;
+    if (this.fleeing) {
+      if (this.ghostTravel % 20 === 0) this.retarget(ctx);
+      const dx = this.gtx - this.x;
+      const dy = this.gty - this.y;
+      const d = Math.hypot(dx, dy);
+      if (dx !== 0) this.facingRight = dx > 0;
+      if (d <= s) {
+        this.x = this.gtx;
+        this.y = this.gty;
+      } else {
+        this.x += (dx / d) * s;
+        this.y += (dy / d) * s;
+      }
     } else {
-      this.x += (dx / d) * s;
-      this.y += (dy / d) * s;
+      if (this.ghostTravel % 18 === 1) this.aimGhostDiagonal(ctx, false);
+      const step = s / Math.SQRT2;
+      this.x += this.ghostSx * step;
+      this.y += this.ghostSy * step;
+      this.facingRight = this.ghostSx > 0;
+      if (this.x < 0) {
+        this.x = 0;
+        this.ghostSx = 1;
+      } else if (this.x > FIELD_W - CELL) {
+        this.x = FIELD_W - CELL;
+        this.ghostSx = -1;
+      }
+      if (this.y < CELL) {
+        this.y = CELL;
+        this.ghostSy = 1;
+      } else if (this.y > FIELD_H - CELL) {
+        this.y = FIELD_H - CELL;
+        this.ghostSy = -1;
+      }
     }
     this.inDirt = !ctx.dirt.passable(Math.round(this.x), Math.round(this.y));
     // Crossing even a thin dirt wall counts: the eyes' center has been in dirt.
@@ -580,7 +638,11 @@ export class Enemy extends Entity {
       this.materialize(ctx, Math.round(this.x / CELL) * CELL, CELL, LEFT);
       return;
     }
-    if (d <= s) this.retarget(ctx);
+    if (this.fleeing) {
+      const dx = this.gtx - this.x;
+      const dy = this.gty - this.y;
+      if (Math.hypot(dx, dy) <= s) this.retarget(ctx);
+    }
   }
 
   /**
