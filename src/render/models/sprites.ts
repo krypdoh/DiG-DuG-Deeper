@@ -122,12 +122,21 @@ export const VEGETABLE_SPRITES: Record<VegetableName, Sprite> = {
 };
 
 const GEM_ROWS = ['...HH...', '..HXXH..', '.HXXXXH.', 'HXXWWXXH', 'HXXXXXXH', '.HXXXXH.', '..HXXH..', '...HH...'];
+const NUGGET_ROWS = ['........', '..HHH...', '.HXXWH..', 'HXXXXXH.', '.HXXXH..', '..HXHH..', '...HH...', '........'];
+const CUT_ROWS = ['...HH...', '..HXXH..', '.HXWWXH.', 'HXXWWXXH', '.HXXXXH.', '..HXXH..', '...HH...', '........'];
+const SUPER_ROWS = ['...WW...', '..WXXW..', '.WXHHXW.', 'WXHXXHXW', '.WXHHXW.', '..WXXW..', '...WW...', '........'];
 
 export const GEM_SPRITES: Record<GemName, Sprite> = {
   copper: { palette: { H: 0x8a4a20, X: 0xc87840, W: 0xf0c090 }, rows: GEM_ROWS },
   silver: { palette: { H: 0x6a7888, X: 0xc8d0dc, W: 0xffffff }, rows: GEM_ROWS },
   gold: { palette: { H: 0xb8860a, X: 0xffd24a, W: 0xfff4b0 }, rows: GEM_ROWS },
   ruby: { palette: { H: 0x8a1020, X: 0xff3a4a, W: 0xffb0b8 }, rows: GEM_ROWS },
+  silverNugget: { palette: { H: 0x6a7888, X: 0xc8d0dc, W: 0xffffff }, rows: NUGGET_ROWS },
+  goldNugget: { palette: { H: 0xb8860a, X: 0xffd24a, W: 0xfff4b0 }, rows: NUGGET_ROWS },
+  sapphire: { palette: { H: 0x103070, X: 0x2a6cff, W: 0xb0d0ff }, rows: CUT_ROWS },
+  emerald: { palette: { H: 0x0a5a28, X: 0x1ecf6a, W: 0xb8ffd0 }, rows: CUT_ROWS },
+  diamond: { palette: { H: 0x7ab0c8, X: 0xd8f4ff, W: 0xffffff }, rows: CUT_ROWS },
+  superDiamond: { palette: { H: 0x7ad4ff, X: 0xe8fbff, W: 0xffffff }, rows: SUPER_ROWS },
 };
 
 /** 2D lives icon matching the 3D miner (see characters.ts). */

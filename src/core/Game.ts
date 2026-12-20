@@ -31,7 +31,17 @@ import { Enemy } from '../entities/Enemy';
 import { Pooka } from '../entities/Pooka';
 import { Fygar } from '../entities/Fygar';
 import { Rock } from '../entities/Rock';
-import { Pickup, gemPoints, vegetablePoints } from '../entities/Bonus';
+import {
+  Pickup,
+  gemPoints,
+  lootPoints,
+  rollRockLoot,
+  vegetablePoints,
+  LOOT_DROP_CHANCE,
+  LOOT_POPUP,
+  LOOT_SHARDS,
+  type LootName,
+} from '../entities/Bonus';
 import type { GemSpawn } from '../world/Level';
 import {
   bonusAfterClear,
@@ -142,6 +152,10 @@ export class Game implements GameCtx, SceneState {
   private cowPlayed = false;
   /** DEV override for the 5% roll; null uses COW_UFO_CHANCE. */
   debugCowChance: number | null = null;
+  /** DEV: next crumbled rock always drops this treasure. */
+  debugForceLoot: LootName | null = null;
+  /** DEV override for rock loot drop chance; null uses LOOT_DROP_CHANCE. */
+  debugLootChance: number | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -257,6 +271,18 @@ export class Game implements GameCtx, SceneState {
       this.pickups.push(new Pickup('vegetable', START_X, START_Y, 600, this.round));
       audio.sfx('bonus');
     }
+  }
+
+  rockCrumpled(r: Rock): void {
+    if (this.bonusKind) return;
+    if (this.mode !== 'playing' && this.mode !== 'dying') return;
+    const chance = this.debugLootChance ?? LOOT_DROP_CHANCE;
+    const name = rollRockLoot(this.debugForceLoot, chance);
+    this.debugForceLoot = null;
+    if (!name) return;
+    const gem = Pickup.rockLoot(r.x, r.y, name);
+    this.pickups.push(gem);
+    this.fx.shards(gem.cx, gem.cy, LOOT_SHARDS[name], name === 'superDiamond' ? 36 : 22, name === 'superDiamond' ? 1.2 : 0.9);
   }
 
   harvestHit(p: Pickup): void {
@@ -990,6 +1016,15 @@ export class Game implements GameCtx, SceneState {
           audio.sfx('gem');
           this.fx.shards(k.cx, k.cy, GEM_SHARDS[k.gem] ?? GEM_SHARDS.gold, 28, 1.1);
           this.gemsTaken++;
+        } else if (k.kind === 'loot' && k.loot) {
+          const pts = lootPoints(k.loot);
+          this.award(pts, k.cx, k.cy - 4, LOOT_POPUP[k.loot]);
+          audio.sfx('gem');
+          this.fx.shards(k.cx, k.cy, LOOT_SHARDS[k.loot], k.loot === 'superDiamond' ? 48 : 28, k.loot === 'superDiamond' ? 1.4 : 1.1);
+          if (k.loot === 'superDiamond') {
+            this.fx.popup(k.cx, k.cy - 16, 'SUPER DIAMOND!', 0xffffff);
+            this.fx.shake(0.22);
+          }
         } else {
           this.overdrive = OVERDRIVE_TICKS;
           audio.sfx('powerup');

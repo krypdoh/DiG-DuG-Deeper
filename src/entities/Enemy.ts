@@ -157,15 +157,9 @@ export class Enemy extends Entity {
         return false;
     }
   }
-  /** Touching it kills the hero. Ghosts are lethal too. */
+  /** Touching a full body kills the hero. Eyes-only ghosts pass through harmlessly. */
   get dangerous(): boolean {
-    return (
-      this.state === 'roam' ||
-      this.state === 'charge' ||
-      this.state === 'fire' ||
-      this.state === 'flee' ||
-      this.state === 'ghost'
-    );
+    return this.state === 'roam' || this.state === 'charge' || this.state === 'fire' || this.state === 'flee';
   }
   get isFleeing(): boolean {
     return this.fleeing;

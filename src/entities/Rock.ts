@@ -59,6 +59,7 @@ export class Rock extends Entity {
         if (this.t >= LAND_TICKS) {
           this.state = 'gone';
           ctx.fx.shards(this.cx, this.cy, [0x8a7f78, 0x6b625c, 0xa89d94, 0x4e4743], 46, 1.3);
+          ctx.rockCrumpled(this);
         }
         break;
       default:

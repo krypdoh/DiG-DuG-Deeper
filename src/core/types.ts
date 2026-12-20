@@ -51,6 +51,8 @@ export interface GameCtx {
   killPlayer(cause: DeathCause): boolean;
   enemyPopped(e: Enemy, horizontal: boolean): void;
   rockLanded(r: Rock, crushed: Enemy[]): void;
+  /** Boulder finished crumbling; may leave a collectible behind. */
+  rockCrumpled(r: Rock): void;
   activeEnemyCount(): number;
   harvestHit(p: Pickup): void;
 }

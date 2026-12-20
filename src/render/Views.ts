@@ -276,9 +276,9 @@ export class FireView implements View {
 }
 
 /**
- * A boulder exactly one cell across (16 voxels), squarish so it fills its cell.
- * Its back half sits inside the dirt wall and only the dome pokes out of the
- * dirt face, so it reads as embedded in the ground rather than in a hole.
+ * A boulder one cell across, flattened and wider at the base so it sits like
+ * a squat stone. Its back half sits inside the dirt wall and only the dome
+ * pokes out of the dirt face, so it reads as embedded rather than in a hole.
  */
 interface RockShape {
   /** Superellipse exponent: low = round, high = boxy. */
@@ -294,12 +294,12 @@ interface RockShape {
 
 const ROCK_SHAPES = 6;
 const SHAPES: RockShape[] = [
-  { p: 2.8, ax: 8, ay: 8, bump: 0.07, phase: 0, crack: [5, 7, 1] },
-  { p: 2.2, ax: 8, ay: 7.6, bump: 0.06, phase: 2.1, crack: [10, 6, -1] },
-  { p: 3.2, ax: 8, ay: 6.8, bump: 0.08, phase: 4.3, crack: [4, 9, 1] },
-  { p: 2.6, ax: 7, ay: 8, bump: 0.07, phase: 1.2, crack: [9, 5, -1] },
-  { p: 2.5, ax: 8, ay: 8, bump: 0.16, phase: 3.4, crack: [6, 8, 1] },
-  { p: 4.2, ax: 7.8, ay: 7.4, bump: 0.05, phase: 5.6, crack: [11, 9, -1] },
+  { p: 2.6, ax: 8, ay: 6.1, bump: 0.07, phase: 0, crack: [5, 9, 1] },
+  { p: 2.1, ax: 8, ay: 5.8, bump: 0.06, phase: 2.1, crack: [10, 8, -1] },
+  { p: 3.0, ax: 8, ay: 5.4, bump: 0.08, phase: 4.3, crack: [4, 10, 1] },
+  { p: 2.4, ax: 7.6, ay: 6.0, bump: 0.07, phase: 1.2, crack: [9, 8, -1] },
+  { p: 2.3, ax: 8, ay: 6.2, bump: 0.14, phase: 3.4, crack: [6, 9, 1] },
+  { p: 3.8, ax: 8, ay: 5.6, bump: 0.05, phase: 5.6, crack: [11, 10, -1] },
 ];
 
 function rockVoxels(shape: number): Voxel[] {
@@ -310,10 +310,13 @@ function rockVoxels(shape: number): Voxel[] {
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) {
       for (let z = -4; z <= 4; z++) {
-        const nx = Math.abs((x - 7.5) / s.ax);
+        // y grows downward: 0 is the crown, 15 is the cell floor.
+        const down = y / 15;
+        const ax = s.ax * (0.78 + 0.26 * down);
+        const nx = Math.abs((x - 7.5) / ax);
         // Shorter rocks sit on the cell floor rather than floating mid-cell.
         const ny = Math.abs((y - (15.5 - s.ay)) / s.ay);
-        const nz = Math.abs(z / 4.4);
+        const nz = Math.abs(z / (3.6 + 0.7 * down));
         const bump =
           Math.sin(x * 1.7 + y * 0.9 + s.phase) * s.bump + Math.cos(y * 1.3 - z + s.phase * 0.7) * s.bump * 0.7;
         if (nx ** s.p + ny ** s.p + nz ** 2 > 1 + bump) continue;
@@ -528,7 +531,7 @@ export class PickupView implements View {
 
   constructor(p: Pickup) {
     this.isPick = p.kind === 'overdrive';
-    this.isGem = p.kind === 'gem';
+    this.isGem = p.kind === 'gem' || p.kind === 'loot';
     this.mat = lambert(this.isPick ? 0x401030 : 0x000000);
     const sprite = this.isPick ? PICK : this.isGem ? GEM_SPRITES[p.gem] : VEGETABLE_SPRITES[p.veg];
     this.root.add(spriteMesh(sprite, this.isGem ? 0.07 : 0.075, this.mat, 5));
@@ -537,9 +540,18 @@ export class PickupView implements View {
   update(p: Pickup, tick: number): void {
     this.root.visible = p.visible && !p.expired;
     const [x, y] = interp(p, 1);
-    this.root.position.set(x, y + Math.sin(tick * 0.08) * 0.06, 0.05);
+    const bob = Math.sin(tick * 0.08) * 0.06;
+    this.root.position.set(x, y + bob, 0.05);
     this.root.rotation.y = this.isPick || this.isGem ? tick * 0.06 : Math.sin(tick * 0.05) * 0.5;
-    if (this.isPick) this.mat.emissive.setHex(tick % 20 < 10 ? 0x601848 : 0x300a28);
+    this.root.rotation.z = 0;
+    this.root.scale.setScalar(1);
+    if (p.loot === 'superDiamond') {
+      this.root.position.x += Math.sin(tick * 1.85) * 0.045;
+      this.root.position.y += Math.cos(tick * 2.35) * 0.04;
+      this.root.rotation.z = Math.sin(tick * 2.9) * 0.22;
+      this.root.scale.setScalar(1.08 + Math.sin(tick * 1.5) * 0.1);
+      this.mat.emissive.setHex(tick % 6 < 3 ? 0xb8f4ff : 0xffffff);
+    } else if (this.isPick) this.mat.emissive.setHex(tick % 20 < 10 ? 0x601848 : 0x300a28);
     else if (this.isGem) this.mat.emissive.setHex(tick % 24 < 12 ? 0x403010 : 0x181008);
     else if (p.gold) this.mat.emissive.setHex(tick % 12 < 6 ? 0x806010 : 0x302000);
     else if (p.flying) this.mat.emissive.setHex(0x102010);
