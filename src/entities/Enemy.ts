@@ -68,6 +68,13 @@ export class Enemy extends Entity {
   /** Persistent 45-degree heading so a ghost never slides along a tunnel axis. */
   private ghostSx = 1;
   private ghostSy = 1;
+  /** Ticks left before the ghost may choose a new heading. */
+  private ghostHold = 0;
+  /** Committed tunnel cell the ghost is trying to enter, or -1 while still crossing dirt. */
+  private ghostLandX = -1;
+  private ghostLandY = -1;
+  private ghostAnchorX = 0;
+  private ghostAnchorY = 0;
   /** Ghost box currently overlaps dirt. */
   private inDirt = false;
   /** Ghost's center has been inside dirt at least once. */
@@ -102,6 +109,9 @@ export class Enemy extends Entity {
     this.ghostMeter = 0;
     this.seenDirt = false;
     this.inDirt = false;
+    this.ghostHold = 0;
+    this.ghostLandX = -1;
+    this.ghostLandY = -1;
   }
 
   get active(): boolean {
@@ -414,8 +424,9 @@ export class Enemy extends Entity {
     this.ghostTravel = 0;
     this.seenDirt = false;
     this.inDirt = false;
-    this.retarget(ctx);
-    this.aimGhostDiagonal(ctx, true);
+    this.ghostLandX = -1;
+    this.ghostLandY = -1;
+    this.commitGhostHeading(ctx);
   }
 
   /**
@@ -479,25 +490,32 @@ export class Enemy extends Entity {
       }
       return;
     }
-    this.aimGhostDiagonal(ctx, false);
+    this.commitGhostHeading(ctx);
   }
 
   /**
-   * Arcade ghosts travel on 45-degree diagonals and hold that heading so they
-   * cut across dirt. Aim beside the hero when already near his row or column,
-   * so the eyes do not settle onto his tunnel and slide in.
+   * Pick a target and lock a 45-degree heading toward it. The heading stays
+   * put until the ghost arrives, hits a wall, or the target is clearly behind.
    */
-  private aimGhostDiagonal(ctx: GameCtx, fresh: boolean): void {
+  private commitGhostHeading(ctx: GameCtx): void {
     const p = ctx.player;
     let tx = p.x;
     let ty = p.y;
-    // Close in: head for a nearby tunnel that is not the hero's cell, so the
-    // eyes enter from dirt and rematerialize where the pump can still reach.
     if (Math.hypot(p.x - this.x, p.y - this.y) < CELL * 3) {
-      const land = this.nearbyLanding(ctx);
-      tx = land[0];
-      ty = land[1];
+      if (
+        this.ghostLandX < 0 ||
+        !this.openCell(ctx, this.ghostLandX, this.ghostLandY) ||
+        Math.hypot(this.ghostLandX - p.x, this.ghostLandY - p.y) < CELL * 0.75
+      ) {
+        const land = this.nearbyLanding(ctx);
+        this.ghostLandX = land[0];
+        this.ghostLandY = land[1];
+      }
+      tx = this.ghostLandX;
+      ty = this.ghostLandY;
     } else {
+      this.ghostLandX = -1;
+      this.ghostLandY = -1;
       if (Math.abs(p.y - this.y) < CELL) ty = p.y + (this.y <= p.y ? -CELL : CELL);
       if (Math.abs(p.x - this.x) < CELL) tx = p.x + (this.x <= p.x ? -CELL : CELL);
     }
@@ -505,10 +523,32 @@ export class Enemy extends Entity {
     this.gty = ty;
     const adx = tx - this.x;
     const ady = ty - this.y;
-    if (Math.abs(adx) >= 1) this.ghostSx = adx > 0 ? 1 : -1;
-    else if (fresh) this.ghostSx = this.x > FIELD_W / 2 ? -1 : 1;
-    if (Math.abs(ady) >= 1) this.ghostSy = ady > 0 ? 1 : -1;
-    else if (fresh) this.ghostSy = this.y > FIELD_H / 2 ? -1 : 1;
+    this.ghostSx = Math.abs(adx) >= 1 ? (adx > 0 ? 1 : -1) : this.x > FIELD_W / 2 ? -1 : 1;
+    this.ghostSy = Math.abs(ady) >= 1 ? (ady > 0 ? 1 : -1) : this.y > FIELD_H / 2 ? -1 : 1;
+    this.ghostHold = 54;
+    this.ghostAnchorX = this.x;
+    this.ghostAnchorY = this.y;
+  }
+
+  /** Reconsider only after the hold, and only if the locked target is behind us. */
+  private maybeRetargetGhost(ctx: GameCtx): void {
+    if (this.ghostHold > 0) {
+      this.ghostHold--;
+      return;
+    }
+    const stuck = Math.hypot(this.x - this.ghostAnchorX, this.y - this.ghostAnchorY) < 4;
+    const behindX = (this.gtx - this.x) * this.ghostSx < -6;
+    const behindY = (this.gty - this.y) * this.ghostSy < -6;
+    const landingGone =
+      this.ghostLandX >= 0 &&
+      (!this.openCell(ctx, this.ghostLandX, this.ghostLandY) ||
+        Math.hypot(this.ghostLandX - ctx.player.x, this.ghostLandY - ctx.player.y) < CELL * 0.75);
+    if (stuck || behindX || behindY || landingGone) this.commitGhostHeading(ctx);
+    else {
+      this.ghostHold = 24;
+      this.ghostAnchorX = this.x;
+      this.ghostAnchorY = this.y;
+    }
   }
 
   /** Nearest open tunnel cell that is not sitting on the hero. */
@@ -610,7 +650,7 @@ export class Enemy extends Entity {
         this.y += (dy / d) * s;
       }
     } else {
-      if (this.ghostTravel % 18 === 1) this.aimGhostDiagonal(ctx, false);
+      this.maybeRetargetGhost(ctx);
       const step = s / Math.SQRT2;
       this.x += this.ghostSx * step;
       this.y += this.ghostSy * step;
@@ -618,16 +658,20 @@ export class Enemy extends Entity {
       if (this.x < 0) {
         this.x = 0;
         this.ghostSx = 1;
+        this.ghostHold = 0;
       } else if (this.x > FIELD_W - CELL) {
         this.x = FIELD_W - CELL;
         this.ghostSx = -1;
+        this.ghostHold = 0;
       }
       if (this.y < CELL) {
         this.y = CELL;
         this.ghostSy = 1;
+        this.ghostHold = 0;
       } else if (this.y > FIELD_H - CELL) {
         this.y = FIELD_H - CELL;
         this.ghostSy = -1;
+        this.ghostHold = 0;
       }
     }
     this.inDirt = !ctx.dirt.passable(Math.round(this.x), Math.round(this.y));

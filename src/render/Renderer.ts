@@ -60,6 +60,18 @@ export class Renderer implements Effects {
   private frame = 0;
   private skyCanvas: HTMLCanvasElement | null = null;
   private skyTex: THREE.CanvasTexture | null = null;
+  private skyRound = -1;
+  /** Shooting stars left to spawn this level: 0, 1, or 2. */
+  private shootingLeft = 0;
+  private nextShootAt = 0;
+  private shootLife = 0;
+  private shootMax = 1;
+  private readonly shootHead: THREE.Mesh;
+  private readonly shootTrail: THREE.Mesh[] = [];
+  private shootX = 0;
+  private shootY = 0;
+  private shootVX = 0;
+  private shootVY = 0;
 
   constructor(canvas: HTMLCanvasElement, dirt: DirtGrid) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -96,6 +108,21 @@ export class Renderer implements Effects {
     this.scene.add(this.particles.mesh, this.popups.group, this.hero.root, this.pump.root, this.flowers, this.logo);
 
     this.stars = this.buildSky();
+    const shootMat = new THREE.MeshBasicMaterial({ color: 0xfff6d0, transparent: true, opacity: 0 });
+    this.shootHead = new THREE.Mesh(unitBox, shootMat);
+    this.shootHead.visible = false;
+    this.shootHead.frustumCulled = false;
+    this.scene.add(this.shootHead);
+    for (let i = 0; i < 5; i++) {
+      const bit = new THREE.Mesh(
+        unitBox,
+        new THREE.MeshBasicMaterial({ color: 0xffe8a0, transparent: true, opacity: 0 }),
+      );
+      bit.visible = false;
+      bit.frustumCulled = false;
+      this.shootTrail.push(bit);
+      this.scene.add(bit);
+    }
     this.buildLogo();
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -116,6 +143,60 @@ export class Renderer implements Effects {
     g.fillStyle = grad;
     g.fillRect(0, 0, 4, 256);
     tex.needsUpdate = true;
+  }
+
+  /** Roll 0-2 shooting stars for the new level; some levels get none. */
+  private syncShootingStar(s: SceneState): void {
+    if (s.round !== this.skyRound) {
+      this.skyRound = s.round;
+      const roll = Math.random();
+      this.shootingLeft = roll < 0.38 ? 0 : roll < 0.82 ? 1 : 2;
+      this.nextShootAt = s.tick + 240 + Math.floor(Math.random() * 720);
+      this.shootLife = 0;
+      this.shootHead.visible = false;
+      for (const bit of this.shootTrail) bit.visible = false;
+    }
+    const live = s.mode === 'playing' || s.mode === 'ready' || s.mode === 'dying';
+    if (live && this.shootLife <= 0 && this.shootingLeft > 0 && s.tick >= this.nextShootAt) {
+      this.spawnShootingStar();
+      this.shootingLeft--;
+      this.nextShootAt = s.tick + 480 + Math.floor(Math.random() * 900);
+    }
+    if (this.shootLife > 0) {
+      this.shootLife--;
+      this.shootX += this.shootVX;
+      this.shootY += this.shootVY;
+    }
+  }
+
+  private spawnShootingStar(): void {
+    const fromLeft = Math.random() < 0.5;
+    this.shootX = fromLeft ? -16 - Math.random() * 4 : 16 + Math.random() * 4;
+    this.shootY = 7.2 + Math.random() * 4.2;
+    this.shootVX = (fromLeft ? 1 : -1) * (0.28 + Math.random() * 0.16);
+    this.shootVY = -(0.08 + Math.random() * 0.1);
+    this.shootMax = 56 + Math.floor(Math.random() * 20);
+    this.shootLife = this.shootMax;
+  }
+
+  private drawShootingStar(): void {
+    const on = this.shootLife > 0;
+    this.shootHead.visible = on;
+    const fade = on ? Math.min(1, this.shootLife / 10, (this.shootMax - this.shootLife + 1) / 8) : 0;
+    const headMat = this.shootHead.material as THREE.MeshBasicMaterial;
+    headMat.opacity = 0.95 * fade;
+    this.shootHead.position.set(this.shootX, this.shootY, -5.2);
+    this.shootHead.scale.setScalar(0.28);
+    const len = Math.hypot(this.shootVX, this.shootVY) || 1;
+    const tx = -this.shootVX / len;
+    const ty = -this.shootVY / len;
+    this.shootTrail.forEach((bit, i) => {
+      bit.visible = on;
+      const mat = bit.material as THREE.MeshBasicMaterial;
+      mat.opacity = fade * (0.55 - i * 0.09);
+      bit.position.set(this.shootX + tx * (0.32 + i * 0.28), this.shootY + ty * (0.32 + i * 0.28), -5.3);
+      bit.scale.setScalar(0.18 - i * 0.02);
+    });
   }
 
   private syncBiome(round: number): void {
@@ -326,6 +407,7 @@ export class Renderer implements Effects {
     this.syncBiome(s.round);
     this.dirtView.sync(s.round);
     this.syncFlowers(s.round);
+    this.syncShootingStar(s);
 
     const title = s.mode === 'title';
     this.logo.visible = title;
@@ -356,6 +438,7 @@ export class Renderer implements Effects {
       this.stars.setMatrixAt(i, m);
     });
     this.stars.instanceMatrix.needsUpdate = true;
+    this.drawShootingStar();
     this.flowers.children.forEach((f) => {
       f.rotation.z = Math.sin(this.frame * 0.04 + (f.userData.phase as number)) * 0.08;
     });
