@@ -115,7 +115,7 @@ export class Rock extends Entity {
 
   private checkCrush(ctx: GameCtx): void {
     for (const e of ctx.enemies) {
-      if (e.state === 'dead' || e.state === 'escaped' || e.state === 'crushed' || e.ghostVisual) continue;
+      if (e.state === 'dead' || e.state === 'escaped' || e.state === 'crushed') continue;
       if (Math.abs(e.x - this.x) < 11 && e.y < this.y + CELL - 2 && e.y + CELL > this.y + 6) {
         e.crush(this);
         this.crushed.push(e);

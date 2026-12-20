@@ -3,6 +3,7 @@ import {
   COLS,
   EXTRA_LIFE_AT,
   EXTRA_LIFE_EVERY,
+  FYGAR_HUNT_ROUND,
   LEFT,
   DOWN,
   PLAYER_SPEED,
@@ -81,8 +82,6 @@ export class Game implements GameCtx, SceneState {
   private nextLife = EXTRA_LIFE_AT;
   private modeT = 0;
   roundT = 0;
-  /** Ticks until the ghost scheduler sends the next enemy through the dirt. */
-  private ghostCd = 0;
   private paused = false;
   private intro = false;
   private introAcc = 0;
@@ -259,7 +258,6 @@ export class Game implements GameCtx, SceneState {
     this.pickSpawned = false;
     this.pops = 0;
     this.roundT = 0;
-    this.ghostCd = this.firstGhostDelay();
     this.overdrive = 0;
     this.combo = 0;
     this.player.spawn((COLS - 1) * CELL, CELL, LEFT);
@@ -271,7 +269,6 @@ export class Game implements GameCtx, SceneState {
 
   private respawn(): void {
     for (const e of this.enemies) if (e.active) e.resetToSpawn();
-    this.ghostCd = this.firstGhostDelay();
     this.rocks = this.rocks.filter((r) => r.state !== 'gone');
     this.player.spawn(START_X, START_Y, LEFT);
     this.intro = false;
@@ -458,10 +455,13 @@ export class Game implements GameCtx, SceneState {
     p.update(this, this.input);
     this.setWalking(p.walking);
 
-    this.updateGhostRelease();
     for (const e of this.enemies) e.update(this);
     const active = this.enemies.filter((e) => e.active);
-    if (active.length === 1 && this.roundT > 180) active[0].startFlee(this);
+    if (active.length === 1) {
+      const last = active[0];
+      const fygarHunt = this.round >= FYGAR_HUNT_ROUND && last.kind === 'fygar';
+      if (!fygarHunt) last.startFlee(this);
+    }
     for (const r of this.rocks) r.update(this);
     this.revealGems();
 
@@ -485,30 +485,6 @@ export class Game implements GameCtx, SceneState {
       this.overdrive = 0;
       audio.playMusic('roundClear');
     }
-  }
-
-  /** Enemies pace in their pockets for a while at the start of a round. */
-  private firstGhostDelay(): number {
-    return Math.max(150, 330 - this.round * 15);
-  }
-
-  /**
-   * Arcade-style ghost release: enemies cut off from the hero are sent through
-   * the dirt one at a time (two at once later in a long round), more often as
-   * the round wears on.
-   */
-  private updateGhostRelease(): void {
-    if (--this.ghostCd > 0) return;
-    const busy = this.enemies.filter((e) => e.state === 'ghost' || e.wantGhost).length;
-    const maxAtOnce = this.roundT > 60 * 40 ? 2 : 1;
-    const cands = busy < maxAtOnce ? this.enemies.filter((e) => e.state === 'roam' && !e.canReachHero(this)) : [];
-    if (!cands.length) {
-      this.ghostCd = 30;
-      return;
-    }
-    cands[Math.floor(Math.random() * cands.length)].wantGhost = true;
-    const minutes = this.roundT / 3600;
-    this.ghostCd = Math.max(90, Math.round(360 - this.round * 15 - minutes * 120 + Math.random() * 120));
   }
 
   /** Uncover buried gems whose cell is now open from digging or a falling rock. */

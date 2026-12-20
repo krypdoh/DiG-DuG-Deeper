@@ -1,4 +1,4 @@
-import type { Dir } from '../core/constants';
+import { isHoriz, type Dir } from '../core/constants';
 import { rand } from '../core/rng';
 import type { GameCtx } from '../core/types';
 import { Enemy } from './Enemy';
@@ -46,6 +46,8 @@ export class Fygar extends Enemy {
     if (this.state === 'roam') {
       this.fireCd--;
       if (this.fireCd > 0 || p.state !== 'alive') return;
+      // Pause and breathe only in a horizontal tunnel, never while fleeing or climbing.
+      if (this.isFleeing || !isHoriz(this.dir)) return;
       const dx = p.x - this.x;
       const inLine = Math.abs(p.y - this.y) < 10 && Math.abs(dx) < 88 && dx > 0 === this.facingRight;
       const random = this.fireCd < -240 && Math.random() < 0.01;

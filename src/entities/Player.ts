@@ -5,6 +5,7 @@ import {
   DY,
   FIELD_H,
   FIELD_W,
+  PLAYER_DIG_SPEED,
   PLAYER_SPEED,
   RIGHT,
   isHoriz,
@@ -84,7 +85,9 @@ export class Player extends Entity {
       this.acc = 0;
       return;
     }
-    this.acc += PLAYER_SPEED * (ctx.cheats.speedup ? SPEEDUP_FACTOR : 1);
+    const diggingMove = this.wouldDig(ctx, want);
+    const base = diggingMove ? PLAYER_DIG_SPEED : PLAYER_SPEED;
+    this.acc += base * (ctx.cheats.speedup ? SPEEDUP_FACTOR : 1);
     while (this.acc >= 1) {
       this.acc -= 1;
       if (!this.stepOnce(ctx, want)) {
@@ -94,6 +97,20 @@ export class Player extends Entity {
       this.walking = true;
     }
     if (this.walking) this.animT++;
+  }
+
+  /** True if the next step would carve dirt (hero is slower while digging). */
+  private wouldDig(ctx: GameCtx, want: Dir): boolean {
+    let d = want;
+    if (perpendicular(want, this.moveDir)) {
+      const aligned = isHoriz(this.moveDir) ? this.x % CELL === 0 : this.y % CELL === 0;
+      if (!aligned) d = this.moveDir;
+    }
+    const nx = this.x + DX[d];
+    const ny = this.y + DY[d];
+    if (nx < 0 || nx > FIELD_W - CELL || ny < CELL || ny > FIELD_H - CELL) return false;
+    if (ctx.rockBlocks(nx, ny)) return false;
+    return !ctx.dirt.passable(nx, ny);
   }
 
   /** Move one pixel toward `want`, finishing the current lane first if turning. */

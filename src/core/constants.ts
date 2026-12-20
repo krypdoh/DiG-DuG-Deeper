@@ -30,6 +30,17 @@ export const START_X = 6 * CELL;
 export const START_Y = 9 * CELL;
 
 export const PLAYER_SPEED = 0.7;
+/** Hero speed while carving new dirt; slower than walking an open tunnel. */
+export const PLAYER_DIG_SPEED = 0.46;
+export const POOKA_SPEED = 0.76;
+export const FYGAR_SPEED = 0.62;
+export const VERT_SPEED_MUL = 1.16;
+export const SURFACE_SPEED_MUL = 0.72;
+export const GHOST_SPEED_MUL = 0.78;
+/** Arcade difficulty jump: monsters roughly double speed. */
+export const ROUND_DOUBLE_SPEED = 36;
+/** From this round, leftover Fygars keep hunting instead of fleeing. */
+export const FYGAR_HUNT_ROUND = 12;
 export const POP_POINTS = [200, 300, 400, 500];
 export const ROCK_POINTS = [0, 1000, 2500, 4000, 6000, 8000, 10000, 12000, 15000];
 export const BONUS_POINTS = [400, 600, 800, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000];
