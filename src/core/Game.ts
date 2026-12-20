@@ -5,6 +5,7 @@ import {
   EXTRA_LIFE_EVERY,
   FYGAR_HUNT_ROUND,
   LEFT,
+  RIGHT,
   DOWN,
   PLAYER_SPEED,
   POP_POINTS,
@@ -37,6 +38,7 @@ import {
   harvestPoints,
   type BonusKind,
   type BonusLayout,
+  type ConcertPlan,
 } from '../world/BonusRounds';
 import { Renderer, type SceneState } from '../render/Renderer';
 import { HUD } from '../ui/HUD';
@@ -116,6 +118,10 @@ export class Game implements GameCtx, SceneState {
   private gemsTaken = 0;
   private gemsTotal = 0;
   private fragileLast = '';
+  private concertDropWait = 0;
+  private concertEnemyWait = 0;
+  private concertDropIndex = 0;
+  private concertShape = 0;
   private readonly highScores = new HighScores();
   private initials = ['A', 'A', 'A'];
   private cursor = 0;
@@ -333,6 +339,10 @@ export class Game implements GameCtx, SceneState {
     this.gemsTaken = 0;
     this.gemsTotal = 0;
     this.fragileLast = '';
+    this.concertDropWait = 0;
+    this.concertEnemyWait = 0;
+    this.concertDropIndex = 0;
+    this.concertShape = 0;
   }
 
   private startBonus(kind: BonusKind): void {
@@ -361,6 +371,10 @@ export class Game implements GameCtx, SceneState {
     this.fragileMarks = [];
     this.gemsTaken = 0;
     this.gemsTotal = layout.gems.length;
+    this.concertDropWait = layout.concert?.firstDrop ?? 0;
+    this.concertEnemyWait = layout.concert?.enemyInterval ?? 0;
+    this.concertDropIndex = 0;
+    this.concertShape = this.round % 6;
     this.overdrive = layout.startOverdrive ? layout.spec.duration + 120 : 0;
     this.player.spawn(layout.spawnX, layout.spawnY, LEFT);
     this.intro = false;
@@ -640,6 +654,7 @@ export class Game implements GameCtx, SceneState {
     this.tickCaveIn();
     this.tickFragile();
     this.tickWaves();
+    this.tickRockConcert();
 
     if (p.state === 'alive') {
       for (const e of this.enemies) {
@@ -685,6 +700,73 @@ export class Game implements GameCtx, SceneState {
     veg.vx = (fromLeft ? 1 : -1) * plan.speed;
     this.pickups.push(veg);
     this.harvestSpawned++;
+  }
+
+  private tickRockConcert(): void {
+    const plan = this.bonusLayout?.concert;
+    if (!plan) return;
+    this.rocks = this.rocks.filter((r) => r.state !== 'gone');
+
+    if (this.concertDropWait > 0) this.concertDropWait--;
+    else {
+      this.dropConcertRock(plan);
+      this.concertDropWait = plan.dropInterval;
+    }
+
+    // Keep fresh targets on the lanes until the last few seconds.
+    if (this.bonusLeft > 300) {
+      if (this.concertEnemyWait > 0) this.concertEnemyWait--;
+      else {
+        if (this.activeEnemyCount() < plan.maxEnemies) this.spawnConcertEnemy(plan);
+        this.concertEnemyWait = plan.enemyInterval;
+      }
+    }
+  }
+
+  private dropConcertRock(plan: ConcertPlan): void {
+    const idle = this.rocks.find((r) => r.state === 'idle');
+    if (idle) {
+      this.dirt.carveBox(idle.x, idle.y + CELL);
+      this.concertDropIndex++;
+      return;
+    }
+    this.spawnConcertRock(plan);
+  }
+
+  private spawnConcertRock(plan: ConcertPlan): void {
+    const playerCol = Math.round(this.player.x / CELL);
+    const cols = plan.dropCols;
+    for (let n = 0; n < cols.length; n++) {
+      const c = cols[(this.concertDropIndex + n) % cols.length] ?? 2;
+      if (c === playerCol || c === 6) continue;
+      const x = c * CELL;
+      if (this.rocks.some((r) => r.solid && Math.abs(r.x - x) < CELL)) continue;
+      const row = plan.rockRows[this.concertDropIndex % plan.rockRows.length] ?? 4;
+      const y = row * CELL;
+      if (Math.abs(this.player.x - x) < CELL && Math.abs(this.player.y - y) < CELL) continue;
+      if (this.rockBlocks(x, y)) continue;
+      this.dirt.fillBox(x, y);
+      this.dirt.fillBox(x, y + CELL);
+      const rock = new Rock(x, y, this.concertShape % 6);
+      this.concertShape++;
+      this.rocks.push(rock);
+      this.dirt.carveBox(x, y + CELL);
+      this.concertDropIndex++;
+      return;
+    }
+    this.concertDropIndex++;
+  }
+
+  private spawnConcertEnemy(plan: ConcertPlan): void {
+    const lane = plan.lanes[this.concertDropIndex % plan.lanes.length] ?? plan.lanes[0] ?? 6;
+    const fromLeft = this.concertDropIndex % 2 === 0;
+    const x = (fromLeft ? 1 : COLS - 2) * CELL;
+    const y = lane * CELL;
+    if (Math.abs(this.player.x - x) < CELL * 1.5 && Math.abs(this.player.y - y) < CELL) return;
+    this.dirt.carveBox(x, y);
+    const e = new Pooka(x, y, fromLeft ? RIGHT : LEFT);
+    e.resetToSpawn();
+    this.enemies.push(e);
   }
 
   private tickCaveIn(): void {
@@ -758,7 +840,9 @@ export class Game implements GameCtx, SceneState {
     if (kind === 'gemRush' || kind === 'rainbow' || kind === 'fragile') {
       return this.gemsTotal > 0 && this.buriedGems.length === 0 && !this.pickups.some((k) => k.kind === 'gem');
     }
-    if (kind === 'rockConcert' || kind === 'ghostQuarry' || kind === 'fygarGallery') {
+    // Rock concert keeps raining until the timer ends so the round stays playable.
+    if (kind === 'rockConcert') return false;
+    if (kind === 'ghostQuarry' || kind === 'fygarGallery') {
       return this.activeEnemyCount() === 0 && !this.rocks.some((r) => r.state === 'fall');
     }
     if (kind === 'overdrive') {

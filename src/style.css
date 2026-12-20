@@ -85,16 +85,31 @@ canvas.px {
 .bonus-banner {
   position: absolute;
   left: 50%;
-  top: 27vh;
+  top: 6px;
   transform: translateX(-50%);
   display: none;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
-  padding: 8px 14px 10px;
-  background: rgba(5, 6, 15, 0.78);
-  border: 2px solid #ff3cc8;
-  max-width: 92vw;
+  justify-content: center;
+  gap: 12px;
+  padding: 3px 8px;
+  background: transparent;
+  border: none;
+  max-width: min(46vw, 520px);
+  pointer-events: none;
+}
+.bonus-banner canvas.px {
+  filter: drop-shadow(0 1px 0 #05060f) drop-shadow(0 0 3px #05060f);
+}
+/* Tall/narrow windows letterbox the field; park the strip in the sky under the score panels. */
+@media (max-aspect-ratio: 3 / 4) {
+  .bonus-banner {
+    top: 22vh;
+    flex-direction: column;
+    gap: 4px;
+    max-width: 92vw;
+    padding: 2px 6px;
+  }
 }
 .title {
   position: absolute;

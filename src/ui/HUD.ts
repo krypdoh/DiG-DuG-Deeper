@@ -115,9 +115,9 @@ export class HUD {
     this.msg2 = new PixelLabel(center, YELLOW, 4);
 
     this.bonusWrap = div(this.root, 'bonus-banner');
-    this.bonusTitle = new PixelLabel(this.bonusWrap, PINK, 3);
+    this.bonusTitle = new PixelLabel(this.bonusWrap, PINK, 2);
     this.bonusObj = new PixelLabel(this.bonusWrap, YELLOW, 2);
-    this.bonusTime = new PixelLabel(this.bonusWrap, CYAN, 3);
+    this.bonusTime = new PixelLabel(this.bonusWrap, CYAN, 2);
     this.setBonus(null);
 
     this.title = div(this.root, 'title');

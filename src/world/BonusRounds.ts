@@ -37,6 +37,17 @@ export interface HarvestPlan {
   gold: boolean;
 }
 
+/** Timed rock rain: shelves stay intact until the concert tick undermines them. */
+export interface ConcertPlan {
+  lanes: number[];
+  rockRows: number[];
+  dropCols: number[];
+  firstDrop: number;
+  dropInterval: number;
+  enemyInterval: number;
+  maxEnemies: number;
+}
+
 export interface BonusLayout {
   spec: BonusSpec;
   enemies: EnemySpawn[];
@@ -49,6 +60,7 @@ export interface BonusLayout {
   caveIn: boolean;
   fragile: boolean;
   harvest: HarvestPlan | null;
+  concert: ConcertPlan | null;
   waves: EnemySpawn[][];
 }
 
@@ -163,6 +175,7 @@ function harvestLayout(round: number, dirt: DirtGrid): BonusLayout {
       interval: later ? 70 : 110,
       gold: later,
     },
+    concert: null,
     waves: [],
   };
 }
@@ -195,15 +208,17 @@ function gemLayout(kind: 'gemRush' | 'rainbow' | 'fragile', round: number, dirt:
     caveIn: false,
     fragile: kind === 'fragile',
     harvest: null,
+    concert: null,
     waves: [],
   };
 }
 
 function rockConcertLayout(round: number, dirt: DirtGrid): BonusLayout {
   dirt.reset();
-  carveShaft(dirt, 1, 14);
-  const rows = [5, 8, 11, 14];
-  for (const r of rows) dirt.carveRun(1, r, COLS - 2, r);
+  carveShaft(dirt, 1, 15);
+  // Lanes sit one row below each rock shelf so boulders stay supported until the concert drops them.
+  const lanes = [6, 9, 12, 15];
+  for (const r of lanes) dirt.carveRun(1, r, COLS - 2, r);
   const rocks: BonusLayout['rocks'] = [];
   const shape0 = round % ROCK_SHAPES_N;
   const spots: [number, number][] = [
@@ -213,19 +228,15 @@ function rockConcertLayout(round: number, dirt: DirtGrid): BonusLayout {
     [12, 4],
     [3, 7],
     [10, 7],
-    [4, 10],
-    [11, 10],
   ];
   spots.forEach(([c, r], i) => rocks.push({ x: c * CELL, y: r * CELL, shape: (shape0 + i) % ROCK_SHAPES_N }));
-  // Open the dirt under each rock so the concert starts as soon as play begins.
-  for (const [c, r] of spots) dirt.carveBox(c * CELL, (r + 1) * CELL);
   const enemies: EnemySpawn[] = [
-    { kind: 'pooka', x: 2 * CELL, y: 5 * CELL, dir: RIGHT },
-    { kind: 'pooka', x: 11 * CELL, y: 5 * CELL, dir: LEFT },
-    { kind: 'pooka', x: 3 * CELL, y: 8 * CELL, dir: RIGHT },
-    { kind: 'pooka', x: 10 * CELL, y: 8 * CELL, dir: LEFT },
-    { kind: 'pooka', x: 4 * CELL, y: 11 * CELL, dir: RIGHT },
-    { kind: 'pooka', x: 9 * CELL, y: 11 * CELL, dir: LEFT },
+    { kind: 'pooka', x: 2 * CELL, y: 6 * CELL, dir: RIGHT },
+    { kind: 'pooka', x: 11 * CELL, y: 6 * CELL, dir: LEFT },
+    { kind: 'pooka', x: 3 * CELL, y: 9 * CELL, dir: RIGHT },
+    { kind: 'pooka', x: 10 * CELL, y: 9 * CELL, dir: LEFT },
+    { kind: 'pooka', x: 4 * CELL, y: 12 * CELL, dir: RIGHT },
+    { kind: 'pooka', x: 9 * CELL, y: 12 * CELL, dir: LEFT },
   ];
   return {
     spec: spec('rockConcert', round),
@@ -233,12 +244,21 @@ function rockConcertLayout(round: number, dirt: DirtGrid): BonusLayout {
     rocks,
     gems: [],
     spawnX: SHAFT_COL * CELL,
-    spawnY: 14 * CELL,
+    spawnY: 15 * CELL,
     startGhosts: false,
     startOverdrive: false,
     caveIn: false,
     fragile: false,
     harvest: null,
+    concert: {
+      lanes,
+      rockRows: [4, 7, 10],
+      dropCols: [2, 4, 5, 8, 9, 11, 3, 10, 1, 12],
+      firstDrop: 80,
+      dropInterval: 108,
+      enemyInterval: 150,
+      maxEnemies: 6,
+    },
     waves: [],
   };
 }
@@ -277,6 +297,7 @@ function ghostQuarryLayout(round: number, dirt: DirtGrid): BonusLayout {
     caveIn: false,
     fragile: false,
     harvest: null,
+    concert: null,
     waves: [],
   };
 }
@@ -313,6 +334,7 @@ function fygarGalleryLayout(round: number, dirt: DirtGrid): BonusLayout {
     caveIn: false,
     fragile: false,
     harvest: null,
+    concert: null,
     waves: [],
   };
 }
@@ -339,6 +361,7 @@ function caveInLayout(round: number, dirt: DirtGrid): BonusLayout {
     caveIn: true,
     fragile: false,
     harvest: null,
+    concert: null,
     waves: [],
   };
 }
@@ -378,6 +401,7 @@ function overdriveLayout(round: number, dirt: DirtGrid): BonusLayout {
     caveIn: false,
     fragile: false,
     harvest: null,
+    concert: null,
     waves,
   };
 }
