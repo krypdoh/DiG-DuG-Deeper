@@ -5,6 +5,7 @@ import {
   DY,
   FIELD_H,
   FIELD_W,
+  FLEE_EXIT_DEG,
   FYGAR_SPEED,
   GHOST_SPEED_MUL,
   POOKA_SPEED,
@@ -18,6 +19,7 @@ import {
   type Dir,
   LEFT,
   RIGHT,
+  UP,
 } from '../core/constants';
 import type { GameCtx } from '../core/types';
 import type { EnemyKind } from '../world/Level';
@@ -38,9 +40,12 @@ export type EnemyState =
 const DEFLATE_TICKS = 48;
 const POP_DELAY = 10;
 const DEFLATE_FREEZE = 36;
+/** Higher-round pit ghosts: trapped monsters follow Dig Dug, including back under a rock. */
+const PIT_GHOST_ROUND = 10;
+const FLEE_ANGLE = (FLEE_EXIT_DEG * Math.PI) / 180;
 
 /**
- * Shared enemy brain: arcade tunnel chase, ghost mode through dirt,
+ * Shared enemy brain: cave patrol, tunnel chase, aimed ghost travel through dirt,
  * inflation stages 1-4 that slowly deflate, and the last-enemy escape.
  */
 export class Enemy extends Entity {
@@ -65,18 +70,6 @@ export class Enemy extends Entity {
   private freezeT = 0;
   private gtx = 0;
   private gty = 0;
-  /** Persistent 45-degree heading so a ghost never slides along a tunnel axis. */
-  private ghostSx = 1;
-  private ghostSy = 1;
-  /** Ticks left before the ghost may choose a new heading. */
-  private ghostHold = 0;
-  /** Committed tunnel cell the ghost is trying to enter, or -1 while still crossing dirt. */
-  private ghostLandX = -1;
-  private ghostLandY = -1;
-  private ghostAnchorX = 0;
-  private ghostAnchorY = 0;
-  /** Ghost box currently overlaps dirt. */
-  private inDirt = false;
   /** Ghost's center has been inside dirt at least once. */
   private seenDirt = false;
   private deflateT = 0;
@@ -84,10 +77,14 @@ export class Enemy extends Entity {
   private isHooked = false;
   private fleeing = false;
   private resume: EnemyState = 'roam';
-  /** Rises at dead ends, corners, sealed caves, and while the hero is idle. */
-  private ghostMeter = 0;
+  /** Ticks of cave pacing left before chase or a ghost wait may begin. */
+  private patrolT = 0;
+  /** Wait ticks while disconnected, before the next ghost. */
+  private ghostWaitT = 0;
   /** Ghost quarry: stay eyes-only and never rematerialize. */
   stayGhost = false;
+  /** Set each ghost tick: body is in or about to enter a tunnel, so the pump can hook it. */
+  private ghostPumpable = false;
 
   constructor(kind: EnemyKind, x: number, y: number, dir: Dir) {
     super(x, y);
@@ -108,13 +105,18 @@ export class Enemy extends Entity {
     this.crushedBy = null;
     this.wantGhost = false;
     this.freezeT = 0;
-    this.ghostMeter = 0;
     this.seenDirt = false;
-    this.inDirt = false;
-    this.ghostHold = 0;
-    this.ghostLandX = -1;
-    this.ghostLandY = -1;
     this.stayGhost = false;
+    this.patrolT = 0;
+    this.ghostWaitT = 0;
+    this.ghostPumpable = false;
+  }
+
+  /** Opening cave patrol. Round 1 stays full-bodied through the first dig. */
+  beginRound(round: number): void {
+    this.patrolT = round <= 1 ? 720 : Math.max(240, 420 - round * 8);
+    this.ghostWaitT = 0;
+    this.wantGhost = false;
   }
 
   /** Drop straight into ghost mode (bonus quarry). Pump cannot hook these. */
@@ -122,13 +124,16 @@ export class Enemy extends Entity {
     this.stayGhost = true;
     this.becomeGhost(ctx);
     this.seenDirt = true;
-    this.inDirt = true;
+    this.ghostPumpable = false;
   }
 
   get active(): boolean {
     return this.state !== 'dead' && this.state !== 'escaped';
   }
-  /** Can a harpoon hook it right now? Ghosts cannot be pumped. */
+  /**
+   * Full bodies can be pumped. A hunting ghost can be shot when it is partly in
+   * a tunnel or about to enter one; quarry ghosts stay unhookable.
+   */
   get hookable(): boolean {
     switch (this.state) {
       case 'roam':
@@ -138,6 +143,8 @@ export class Enemy extends Entity {
         return true;
       case 'inflated':
         return this.stage < 4;
+      case 'ghost':
+        return !this.stayGhost && this.ghostPumpable;
       default:
         return false;
     }
@@ -155,15 +162,16 @@ export class Enemy extends Entity {
   get isFleeing(): boolean {
     return this.fleeing;
   }
-  /** Eyes-only rendering: only while actually inside dirt. */
+  /** Eyes-only while ghosting, including the first steps into a tunnel. */
   get ghostVisual(): boolean {
-    return this.state === 'ghost' && this.inDirt;
+    return this.state === 'ghost';
   }
 
   /**
    * Early Pookas sit below the hero's walk speed so a tunnel chase is tense
-   * without being a sprint. Fygars lag. Vertical tunnels are faster, the
-   * surface is slower, and later rounds (especially 36+) speed everyone up.
+   * without being a sprint, but they outpace him while he digs. Fygars lag.
+   * Vertical tunnels are faster, the surface is slower, and from round 35
+   * everyone roughly doubles so a Pooka can sit right behind Dig Dug.
    */
   speed(ctx: GameCtx): number {
     let s = this.kind === 'fygar' ? FYGAR_SPEED : POOKA_SPEED;
@@ -187,8 +195,12 @@ export class Enemy extends Entity {
   inflate(ctx: GameCtx, horiz: boolean): void {
     if (this.state === 'dead' || this.state === 'crushed' || this.state === 'escaped') return;
     if (this.state !== 'inflated') {
-      // A ghost may be off the tunnel grid; let it keep ghosting after deflating.
-      this.resume = this.state === 'ghost' ? 'ghost' : this.fleeing ? 'flee' : 'roam';
+      // A pumped ghost appears at once and inflates as a full body.
+      if (this.state === 'ghost') {
+        this.wantGhost = false;
+        this.ghostPumpable = false;
+      }
+      this.resume = this.fleeing ? 'flee' : 'roam';
       this.onInterrupted();
       this.state = 'inflated';
     }
@@ -214,12 +226,16 @@ export class Enemy extends Entity {
   startFlee(ctx: GameCtx): void {
     if (this.fleeing) return;
     this.fleeing = true;
+    this.wantGhost = false;
+    this.patrolT = 0;
+    // Reverse promptly; do not wait for the next cell center.
+    this.dir = opposite(this.dir);
+    if (isHoriz(this.dir)) this.facingRight = this.dir === RIGHT;
     if (this.state === 'roam' || this.state === 'charge' || this.state === 'fire') {
       this.onInterrupted();
       this.state = 'flee';
     } else if (this.state === 'ghost') {
-      // Stay a ghost, but now head for the surface instead of the hero.
-      this.retarget(ctx);
+      this.retargetFlee(ctx);
     } else if (this.state === 'inflated' && this.resume !== 'ghost') this.resume = 'flee';
   }
 
@@ -267,6 +283,7 @@ export class Enemy extends Entity {
             this.isHooked = false;
             this.state = this.resume;
             this.freezeT = DEFLATE_FREEZE;
+            if (this.state === 'roam' && !this.tunnelReachesHero(ctx)) this.beginCavePatrol(ctx);
           }
         }
         break;
@@ -317,28 +334,26 @@ export class Enemy extends Entity {
   /**
    * Arcade junction rule: decide only at cell centers, never reverse unless
    * blocked, keep going in a corridor, and at a junction take the open exit
-   * that most reduces tunnel distance to the hero.
+   * that most reduces tunnel distance to the hero. Disconnected or still
+   * patrolling, pace the cave instead of wandering at random.
    */
   private chooseDir(ctx: GameCtx): void {
     const opts: Dir[] = [];
     for (let d = 0 as Dir; d < 4; d = (d + 1) as Dir) if (this.canMove(ctx, d)) opts.push(d);
     if (!opts.length) return;
     let fwd = opts.filter((d) => d !== opposite(this.dir));
-    if (ctx.round >= ROUND_DOUBLE_SPEED) {
-      const safe = fwd.filter((d) => !this.rockThreat(ctx, d));
-      if (safe.length) fwd = safe;
-    }
+    const safe = fwd.filter((d) => !this.rockThreat(ctx, d));
+    if (safe.length) fwd = safe;
     if (!fwd.length) {
       this.dir = opts.includes(opposite(this.dir)) ? opposite(this.dir) : opts[0];
-      this.ghostMeter += 48;
       return;
     }
     if (fwd.length === 1) {
       this.takeDir(fwd[0]);
       return;
     }
-    const p = ctx.player;
-    if (p.state !== 'alive' || !this.tunnelReachesHero(ctx)) {
+    const chasing = ctx.player.state === 'alive' && this.patrolT <= 0 && this.tunnelReachesHero(ctx);
+    if (!chasing) {
       this.takeDir(fwd.includes(this.dir) ? this.dir : fwd[Math.floor(Math.random() * fwd.length)]);
       return;
     }
@@ -359,11 +374,10 @@ export class Enemy extends Entity {
   }
 
   private takeDir(d: Dir): void {
-    if (d !== this.dir && isHoriz(d) !== isHoriz(this.dir)) this.ghostMeter += 20;
     this.dir = d;
   }
 
-  /** After round 36, skip a cell under a wobbling or falling rock when another exit exists. */
+  /** Skip a cell under a wobbling or falling rock when another exit exists. */
   private rockThreat(ctx: GameCtx, d: Dir): boolean {
     const nx = this.x + DX[d] * CELL;
     const ny = this.y + DY[d] * CELL;
@@ -404,16 +418,36 @@ export class Enemy extends Entity {
     return dist;
   }
 
-  /** Frustration rises in sealed caves, while the hero is idle, and over time. */
+  /**
+   * Ghosting is frustration: patrol first, chase if a walking path exists, and
+   * only after a disconnected wait turn to eyes. Higher-round pit traps may ghost
+   * even when a tunnel still connects, so they can follow Dig Dug back under a rock.
+   */
   private tickGhostMeter(ctx: GameCtx): void {
-    const idle = ctx.player.state === 'alive' && !ctx.player.walking;
-    const sealed = !this.tunnelReachesHero(ctx);
-    this.ghostMeter += sealed ? (idle ? 3 : 2) : idle ? 1.2 : 0.35;
-    const need = Math.max(240, 720 - ctx.round * 12 - Math.floor(ctx.roundT / 8));
-    if (this.ghostMeter >= need) {
-      this.wantGhost = true;
-      this.ghostMeter = Math.floor(need * 0.35);
+    if (this.patrolT > 0) {
+      this.patrolT--;
+      this.wantGhost = false;
+      return;
     }
+    const pitFollow = ctx.round >= PIT_GHOST_ROUND && this.trappedInPit(ctx);
+    if (this.tunnelReachesHero(ctx) && !pitFollow) {
+      this.ghostWaitT = 0;
+      this.wantGhost = false;
+      return;
+    }
+    this.ghostWaitT++;
+    if (this.ghostWaitT >= this.ghostWaitNeed(ctx)) this.wantGhost = true;
+  }
+
+  private ghostWaitNeed(ctx: GameCtx): number {
+    if (ctx.round <= 1) return 420;
+    return Math.max(150, 360 - ctx.round * 6);
+  }
+
+  private beginCavePatrol(ctx: GameCtx): void {
+    this.patrolT = ctx.round <= 1 ? 180 : 140;
+    this.ghostWaitT = 0;
+    this.wantGhost = false;
   }
 
   /** Light pack cap so the whole cave does not ghost at once on early rounds. */
@@ -430,14 +464,28 @@ export class Enemy extends Entity {
     return net.has((hy / CELL) * COLS + hx / CELL);
   }
 
+  /** Open shaft under a rock, the classic pit trap. */
+  private trappedInPit(ctx: GameCtx): boolean {
+    return ctx.rocks.some((rock) => {
+      if (rock.state === 'gone') return false;
+      if (Math.abs(rock.x - this.x) >= 14) return false;
+      if (this.y <= rock.y + 4) return false;
+      const midX = this.x + CELL / 2;
+      for (let y = rock.y + CELL; y < this.y; y += 4) {
+        if (!ctx.dirt.pointOpen(midX, y)) return false;
+      }
+      return true;
+    });
+  }
+
   private becomeGhost(ctx: GameCtx): void {
     this.state = 'ghost';
     this.ghostTravel = 0;
     this.seenDirt = false;
-    this.inDirt = false;
-    this.ghostLandX = -1;
-    this.ghostLandY = -1;
-    this.commitGhostHeading(ctx);
+    this.wantGhost = false;
+    this.ghostWaitT = 0;
+    if (this.fleeing) this.retargetFlee(ctx);
+    else this.aimHunt(ctx);
   }
 
   /**
@@ -481,98 +529,74 @@ export class Enemy extends Entity {
     return { seen: new Set(first.keys()), best, dir };
   }
 
-  /** A cell the ghost may rematerialize into: a fully open tunnel. */
-  private landable(ctx: GameCtx, x: number, y: number): boolean {
-    return this.openCell(ctx, x, y);
+  /** True if this cell's tunnel network includes the walkable surface. */
+  private tunnelLeadsToTop(ctx: GameCtx, x: number, y: number): boolean {
+    const c = Math.round(x / CELL);
+    const r = Math.round(y / CELL);
+    if (r <= SURFACE_ROW) return this.openCell(ctx, c * CELL, SURFACE_ROW * CELL);
+    const net = this.explore(ctx, c, r, () => 0).seen;
+    for (let col = 0; col < COLS; col++) {
+      if (net.has(SURFACE_ROW * COLS + col)) return true;
+    }
+    return false;
+  }
+
+  /** Hunt Dig Dug's tile, or a nearby mouth that leads to him. */
+  private aimHunt(ctx: GameCtx): void {
+    // After crossing dirt, commit into a tunnel the ghost is already touching
+    // instead of sliding past the mouth. Ignore the cave it just left.
+    if (this.seenDirt) {
+      const touch = this.bestTouchedTunnel(ctx, false);
+      if (touch) {
+        this.gtx = touch[0];
+        this.gty = touch[1];
+        return;
+      }
+    }
+    const p = ctx.player;
+    const [hx, hy] = this.heroCell(ctx);
+    // Prefer the hero's own cell so a ghost can enter the mouth he is standing in.
+    if (this.openCell(ctx, hx, hy) && Math.hypot(hx - this.x, hy - this.y) < CELL * 4) {
+      this.gtx = hx;
+      this.gty = hy;
+      return;
+    }
+    const mouth = this.nearbyMouth(ctx);
+    if (mouth && Math.hypot(p.x - this.x, p.y - this.y) < CELL * 5) {
+      this.gtx = mouth[0];
+      this.gty = mouth[1];
+      return;
+    }
+    this.gtx = p.x;
+    this.gty = p.y;
+  }
+
+  /** Last enemy in dirt: climb and drift toward the left exit at about 25 degrees. */
+  private retargetFlee(_ctx: GameCtx): void {
+    if (this.y <= CELL + 1) {
+      this.gtx = -CELL;
+      this.gty = CELL;
+      return;
+    }
+    const rise = Math.max(CELL, this.y - CELL);
+    const drift = Math.tan(FLEE_ANGLE) * rise;
+    this.gtx = Math.max(0, this.x - drift);
+    this.gty = CELL;
   }
 
   /**
-   * Fleeing: straight up, then left off the surface. Chasing: diagonally
-   * through dirt toward the hero.
+   * Nearest open tunnel cell that leads toward the hero. Dig Dug's own cell is
+   * allowed so the ghost does not skip the mouth he is standing in.
    */
-  private retarget(ctx: GameCtx): void {
-    if (this.fleeing) {
-      if (this.y <= CELL + 1) {
-        this.gtx = -CELL;
-        this.gty = CELL;
-      } else {
-        this.gtx = this.x;
-        this.gty = CELL;
-      }
-      return;
-    }
-    this.commitGhostHeading(ctx);
-  }
-
-  /**
-   * Pick a target and lock a 45-degree heading toward it. The heading stays
-   * put until the ghost arrives, hits a wall, or the target is clearly behind.
-   */
-  private commitGhostHeading(ctx: GameCtx): void {
+  private nearbyMouth(ctx: GameCtx): [number, number] | null {
     const p = ctx.player;
-    let tx = p.x;
-    let ty = p.y;
-    if (Math.hypot(p.x - this.x, p.y - this.y) < CELL * 3) {
-      if (
-        this.ghostLandX < 0 ||
-        !this.openCell(ctx, this.ghostLandX, this.ghostLandY) ||
-        Math.hypot(this.ghostLandX - p.x, this.ghostLandY - p.y) < CELL * 0.75
-      ) {
-        const land = this.nearbyLanding(ctx);
-        this.ghostLandX = land[0];
-        this.ghostLandY = land[1];
-      }
-      tx = this.ghostLandX;
-      ty = this.ghostLandY;
-    } else {
-      this.ghostLandX = -1;
-      this.ghostLandY = -1;
-      if (Math.abs(p.y - this.y) < CELL) ty = p.y + (this.y <= p.y ? -CELL : CELL);
-      if (Math.abs(p.x - this.x) < CELL) tx = p.x + (this.x <= p.x ? -CELL : CELL);
-    }
-    this.gtx = tx;
-    this.gty = ty;
-    const adx = tx - this.x;
-    const ady = ty - this.y;
-    this.ghostSx = Math.abs(adx) >= 1 ? (adx > 0 ? 1 : -1) : this.x > FIELD_W / 2 ? -1 : 1;
-    this.ghostSy = Math.abs(ady) >= 1 ? (ady > 0 ? 1 : -1) : this.y > FIELD_H / 2 ? -1 : 1;
-    this.ghostHold = 54;
-    this.ghostAnchorX = this.x;
-    this.ghostAnchorY = this.y;
-  }
-
-  /** Reconsider only after the hold, and only if the locked target is behind us. */
-  private maybeRetargetGhost(ctx: GameCtx): void {
-    if (this.ghostHold > 0) {
-      this.ghostHold--;
-      return;
-    }
-    const stuck = Math.hypot(this.x - this.ghostAnchorX, this.y - this.ghostAnchorY) < 4;
-    const behindX = (this.gtx - this.x) * this.ghostSx < -6;
-    const behindY = (this.gty - this.y) * this.ghostSy < -6;
-    const landingGone =
-      this.ghostLandX >= 0 &&
-      (!this.openCell(ctx, this.ghostLandX, this.ghostLandY) ||
-        Math.hypot(this.ghostLandX - ctx.player.x, this.ghostLandY - ctx.player.y) < CELL * 0.75);
-    if (stuck || behindX || behindY || landingGone) this.commitGhostHeading(ctx);
-    else {
-      this.ghostHold = 24;
-      this.ghostAnchorX = this.x;
-      this.ghostAnchorY = this.y;
-    }
-  }
-
-  /** Nearest open tunnel cell that is not sitting on the hero. */
-  private nearbyLanding(ctx: GameCtx): [number, number] {
-    const p = ctx.player;
-    let best: [number, number] = [Math.round(this.x / CELL) * CELL, Math.round(this.y / CELL) * CELL];
+    let best: [number, number] | null = null;
     let bestD = Infinity;
     for (let r = 1; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const x = c * CELL;
         const y = r * CELL;
         if (!this.openCell(ctx, x, y)) continue;
-        if (Math.hypot(x - p.x, y - p.y) < CELL * 0.75) continue;
         const d = Math.hypot(x - this.x, y - this.y) + 0.35 * Math.hypot(x - p.x, y - p.y);
         if (d < bestD) {
           bestD = d;
@@ -589,7 +613,6 @@ export class Enemy extends Entity {
     let tx = Math.round(p.x / CELL) * CELL;
     let ty = Math.round(p.y / CELL) * CELL;
     if (!this.openCell(ctx, tx, ty)) {
-      // Hero is mid-lane or hidden: fall back to the nearest open cell to him.
       let bestD = Infinity;
       for (let r = 1; r < ROWS; r++) {
         for (let c = 0; c < COLS; c++) {
@@ -612,34 +635,117 @@ export class Enemy extends Entity {
     return ctx.dirt.passable(x, y) && !ctx.rockBlocks(x, y);
   }
 
-  /** Leave ghost mode at an integer, tunnel-legal position and resume tunnel AI. */
-  private materialize(ctx: GameCtx, x: number, y: number, dir: Dir | null): void {
-    this.x = x;
-    this.y = y;
-    this.inDirt = false;
-    this.state = this.fleeing ? 'flee' : 'roam';
-    this.acc = 0;
-    if (dir !== null) this.dir = dir;
-    else if (x % CELL === 0 && y % CELL === 0) this.chooseDir(ctx);
-    if (!this.canMove(ctx, this.dir) && this.canMove(ctx, opposite(this.dir))) this.dir = opposite(this.dir);
+  /** Overlap of the 16x16 body with an open tunnel cell, as a 0-1 fraction. */
+  private cellOverlap(x: number, y: number, cx: number, cy: number): number {
+    const ox = Math.max(0, Math.min(x + CELL, cx + CELL) - Math.max(x, cx));
+    const oy = Math.max(0, Math.min(y + CELL, cy + CELL) - Math.max(y, cy));
+    return (ox * oy) / (CELL * CELL);
   }
 
   /**
-   * Rematerialize only after the ghost has fully entered a tunnel: the body
-   * box must be passable, then snap onto the lane.
+   * Best open cell the ghost currently overlaps. Hunting ghosts take any cave;
+   * fleeing ghosts only commit to a tunnel that leads to the top.
+   */
+  private bestTouchedTunnel(ctx: GameCtx, topOnly: boolean): [number, number, number] | null {
+    const c0 = Math.floor(this.x / CELL);
+    const r0 = Math.floor(this.y / CELL);
+    let best: [number, number, number] | null = null;
+    for (let r = r0 - 1; r <= r0 + 1; r++) {
+      for (let c = c0 - 1; c <= c0 + 1; c++) {
+        if (c < 0 || c >= COLS || r < 1 || r >= ROWS) continue;
+        const x = c * CELL;
+        const y = r * CELL;
+        if (!this.openCell(ctx, x, y)) continue;
+        const frac = this.cellOverlap(this.x, this.y, x, y);
+        if (frac <= 0) continue;
+        if (topOnly && !this.tunnelLeadsToTop(ctx, x, y)) continue;
+        if (!best || frac > best[2]) best = [x, y, frac];
+      }
+    }
+    return best;
+  }
+
+  /** True if any inner pixel of the body sits in open tunnel. */
+  private bodyTouchesTunnel(ctx: GameCtx): boolean {
+    const x0 = Math.round(this.x) + 1;
+    const y0 = Math.round(this.y) + 1;
+    const x1 = Math.round(this.x) + CELL - 1;
+    const y1 = Math.round(this.y) + CELL - 1;
+    for (let y = y0; y < y1; y += 2) {
+      for (let x = x0; x < x1; x += 2) {
+        if (ctx.dirt.pointOpen(x, y)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Pump can catch a ghost that overlaps a tunnel or is within a few pixels of a mouth. */
+  private refreshGhostPumpable(ctx: GameCtx): void {
+    if (this.stayGhost) {
+      this.ghostPumpable = false;
+      return;
+    }
+    if (this.bodyTouchesTunnel(ctx)) {
+      this.ghostPumpable = true;
+      return;
+    }
+    const c0 = Math.round(this.x / CELL);
+    const r0 = Math.round(this.y / CELL);
+    for (let r = r0 - 1; r <= r0 + 1; r++) {
+      for (let c = c0 - 1; c <= c0 + 1; c++) {
+        if (c < 0 || c >= COLS || r < 1 || r >= ROWS) continue;
+        const x = c * CELL;
+        const y = r * CELL;
+        if (!this.openCell(ctx, x, y)) continue;
+        if (this.cellOverlap(this.x, this.y, x, y) > 0) {
+          this.ghostPumpable = true;
+          return;
+        }
+        if (Math.hypot(this.x - x, this.y - y) <= 12) {
+          this.ghostPumpable = true;
+          return;
+        }
+      }
+    }
+    this.ghostPumpable = false;
+  }
+
+  /** Leave ghost mode on the tunnel lane and resume chase, patrol, or flee. */
+  private materialize(ctx: GameCtx, x: number, y: number, dir: Dir | null): void {
+    this.x = x;
+    this.y = y;
+    this.state = this.fleeing ? 'flee' : 'roam';
+    this.acc = 0;
+    if (dir !== null) this.dir = dir;
+    else if (this.fleeing) this.dir = this.pickFleeDir(ctx) ?? UP;
+    else if (x % CELL === 0 && y % CELL === 0) this.chooseDir(ctx);
+    if (!this.canMove(ctx, this.dir) && this.canMove(ctx, opposite(this.dir))) this.dir = opposite(this.dir);
+    if (isHoriz(this.dir)) this.facingRight = this.dir === RIGHT;
+    if (!this.fleeing && !this.tunnelReachesHero(ctx)) this.beginCavePatrol(ctx);
+  }
+
+  /**
+   * Rematerialize once more than halfway into a cave or tunnel. Stay eyes-only
+   * until then, including the first steps into the lane.
    */
   private tryMaterialize(ctx: GameCtx): boolean {
     if (this.stayGhost) return false;
-    const rx = Math.round(this.x);
-    const ry = Math.round(this.y);
-    if (!ctx.dirt.passable(rx, ry) || ctx.rockBlocks(rx, ry)) return false;
-    // Stay eyes-only until the ghost has actually crossed dirt.
     if (!this.seenDirt) return false;
-    const cx = Math.round(this.x / CELL) * CELL;
-    const cy = Math.round(this.y / CELL) * CELL;
-    // Only solidify once the body is well inside the tunnel, not while skimming a lane.
-    if (this.landable(ctx, cx, cy) && Math.abs(this.x - cx) <= 5 && Math.abs(this.y - cy) <= 5) {
-      this.materialize(ctx, cx, cy, null);
+    if (this.fleeing) {
+      if (this.y <= CELL + 2 && ctx.dirt.passable(Math.round(this.x), CELL)) {
+        this.materialize(ctx, Math.max(0, Math.round(this.x / CELL) * CELL), CELL, LEFT);
+        return true;
+      }
+      const top = this.bestTouchedTunnel(ctx, true);
+      if (top && top[2] > 0.5) {
+        this.materialize(ctx, top[0], top[1], null);
+        return true;
+      }
+      return false;
+    }
+    const hit = this.bestTouchedTunnel(ctx, false);
+    if (hit && hit[2] > 0.5) {
+      this.materialize(ctx, hit[0], hit[1], null);
       return true;
     }
     return false;
@@ -649,61 +755,53 @@ export class Enemy extends Entity {
     this.ghostTravel++;
     const s = this.speed(ctx) * GHOST_SPEED_MUL;
     if (this.fleeing) {
-      if (this.ghostTravel % 20 === 0) this.retarget(ctx);
-      const dx = this.gtx - this.x;
-      const dy = this.gty - this.y;
-      const d = Math.hypot(dx, dy);
-      if (dx !== 0) this.facingRight = dx > 0;
-      if (d <= s) {
-        this.x = this.gtx;
-        this.y = this.gty;
-      } else {
-        this.x += (dx / d) * s;
-        this.y += (dy / d) * s;
-      }
+      const top = this.bestTouchedTunnel(ctx, true);
+      if (top) {
+        this.gtx = top[0];
+        this.gty = top[1];
+      } else if (this.ghostTravel % 12 === 0) this.retargetFlee(ctx);
     } else {
-      this.maybeRetargetGhost(ctx);
-      const step = s / Math.SQRT2;
-      this.x += this.ghostSx * step;
-      this.y += this.ghostSy * step;
-      this.facingRight = this.ghostSx > 0;
-      if (this.x < 0) {
-        this.x = 0;
-        this.ghostSx = 1;
-        this.ghostHold = 0;
-      } else if (this.x > FIELD_W - CELL) {
-        this.x = FIELD_W - CELL;
-        this.ghostSx = -1;
-        this.ghostHold = 0;
-      }
-      if (this.y < CELL) {
-        this.y = CELL;
-        this.ghostSy = 1;
-        this.ghostHold = 0;
-      } else if (this.y > FIELD_H - CELL) {
-        this.y = FIELD_H - CELL;
-        this.ghostSy = -1;
-        this.ghostHold = 0;
-      }
+      this.aimHunt(ctx);
     }
-    this.inDirt = !ctx.dirt.passable(Math.round(this.x), Math.round(this.y));
-    // Crossing even a thin dirt wall counts: the eyes' center has been in dirt.
-    if (this.inDirt && !this.seenDirt && !ctx.dirt.pointOpen(this.x + 8, this.y + 8)) this.seenDirt = true;
+    const dx = this.gtx - this.x;
+    const dy = this.gty - this.y;
+    const d = Math.hypot(dx, dy);
+    if (dx !== 0) this.facingRight = dx > 0;
+    if (d <= s) {
+      this.x = this.gtx;
+      this.y = this.gty;
+    } else if (d > 0) {
+      this.x += (dx / d) * s;
+      this.y += (dy / d) * s;
+    }
+    if (this.x < 0) this.x = 0;
+    else if (this.x > FIELD_W - CELL) this.x = FIELD_W - CELL;
+    if (this.y < CELL) this.y = CELL;
+    else if (this.y > FIELD_H - CELL) this.y = FIELD_H - CELL;
+
+    if (!this.seenDirt && !ctx.dirt.pointOpen(this.x + 8, this.y + 8)) this.seenDirt = true;
+    this.refreshGhostPumpable(ctx);
     if (this.tryMaterialize(ctx)) return;
     if (this.fleeing && this.y <= CELL && ctx.dirt.passable(Math.round(this.x), CELL)) {
-      this.materialize(ctx, Math.round(this.x / CELL) * CELL, CELL, LEFT);
-      return;
-    }
-    if (this.fleeing) {
-      const dx = this.gtx - this.x;
-      const dy = this.gty - this.y;
-      if (Math.hypot(dx, dy) <= s) this.retarget(ctx);
+      this.materialize(ctx, Math.max(0, Math.round(this.x / CELL) * CELL), CELL, LEFT);
     }
   }
 
+  /** First tunnel step toward the surface, or null if this cave cannot walk up. */
+  private pickFleeDir(ctx: GameCtx): Dir | null {
+    if (this.x % CELL !== 0 || this.y % CELL !== 0) {
+      if (this.canMove(ctx, this.dir)) return this.dir;
+      if (this.canMove(ctx, opposite(this.dir))) return opposite(this.dir);
+    }
+    const c = Math.round(this.x / CELL);
+    const r = Math.round(this.y / CELL);
+    const { dir } = this.explore(ctx, c, r, (cc, rr) => rr * COLS + Math.abs(cc - c));
+    return dir;
+  }
+
   /**
-   * Last enemy standing: follow tunnels up toward the surface, ghost straight
-   * up through dirt where the tunnels stop leading up, then run off the left edge.
+   * Last enemy standing: climb a tunnel that leads to the surface, otherwise
+   * ghost up and toward the left exit, then walk off-screen.
    */
   private flee(ctx: GameCtx): void {
     const s = this.speed(ctx);
@@ -717,10 +815,9 @@ export class Enemy extends Entity {
     this.acc += s;
     while (this.acc >= 1) {
       this.acc -= 1;
-      if (this.x % CELL === 0 && this.y % CELL === 0) {
-        const c = this.x / CELL;
-        const r = this.y / CELL;
-        const { dir } = this.explore(ctx, c, r, (cc, rr) => rr * COLS + Math.abs(cc - c));
+      const aligned = this.x % CELL === 0 && this.y % CELL === 0;
+      if (aligned) {
+        const dir = this.pickFleeDir(ctx);
         if (dir === null) {
           this.becomeGhost(ctx);
           return;

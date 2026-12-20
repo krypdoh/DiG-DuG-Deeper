@@ -4,6 +4,7 @@ import {
   EXTRA_LIFE_AT,
   EXTRA_LIFE_EVERY,
   FYGAR_HUNT_ROUND,
+  FYGAR_HUNT_TICKS,
   LEFT,
   RIGHT,
   DOWN,
@@ -115,6 +116,7 @@ export class Game implements GameCtx, SceneState {
   private waveIndex = 0;
   private waveWait = 0;
   private fragileMarks: { c: number; r: number; at: number }[] = [];
+  private lastFygarHuntT = 0;
   private gemsTaken = 0;
   private gemsTotal = 0;
   private fragileLast = '';
@@ -298,7 +300,10 @@ export class Game implements GameCtx, SceneState {
     gems: GemSpawn[],
   ): void {
     this.enemies = enemies.map((s) => (s.kind === 'fygar' ? new Fygar(s.x, s.y, s.dir) : new Pooka(s.x, s.y, s.dir)));
-    for (const e of this.enemies) e.resetToSpawn();
+    for (const e of this.enemies) {
+      e.resetToSpawn();
+      e.beginRound(this.round);
+    }
     this.rocks = rocks.map((r) => new Rock(r.x, r.y, r.shape));
     this.buriedGems = gems.map((g) => ({ ...g }));
     this.pickups = [];
@@ -315,6 +320,7 @@ export class Game implements GameCtx, SceneState {
     this.roundT = 0;
     this.overdrive = 0;
     this.combo = 0;
+    this.lastFygarHuntT = 0;
     this.player.spawn((COLS - 1) * CELL, CELL, LEFT);
     this.intro = true;
     this.introAcc = 0;
@@ -399,7 +405,11 @@ export class Game implements GameCtx, SceneState {
   }
 
   private respawn(): void {
-    for (const e of this.enemies) if (e.active) e.resetToSpawn();
+    for (const e of this.enemies) {
+      if (!e.active) continue;
+      e.resetToSpawn();
+      e.beginRound(this.round);
+    }
     this.rocks = this.rocks.filter((r) => r.state !== 'gone');
     this.player.spawn(START_X, START_Y, LEFT);
     this.intro = false;
@@ -608,9 +618,12 @@ export class Game implements GameCtx, SceneState {
     const active = this.enemies.filter((e) => e.active);
     if (active.length === 1) {
       const last = active[0];
-      const fygarHunt = this.round >= FYGAR_HUNT_ROUND && last.kind === 'fygar';
-      if (!fygarHunt) last.startFlee(this);
-    }
+      const laterFygar = this.round >= FYGAR_HUNT_ROUND && last.kind === 'fygar';
+      if (laterFygar && !last.isFleeing) {
+        this.lastFygarHuntT++;
+        if (this.lastFygarHuntT >= FYGAR_HUNT_TICKS) last.startFlee(this);
+      } else last.startFlee(this);
+    } else this.lastFygarHuntT = 0;
     for (const r of this.rocks) r.update(this);
     this.revealGems();
 

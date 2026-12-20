@@ -38,10 +38,10 @@ The build uses relative paths, so `dist/` can be hosted from any static web serv
 
 - **Dig** tunnels through four colored layers of dirt.
 - **Biomes**: every 10 rounds the field descends through Topsoil, Clay, Stone, Geode, Crystal, and Magma. The dirt, grass, sky, and round banner change with the biome.
-- **Monsters** pace in their caves, then chase through tunnels once dug out. Pookas are quicker than Fygars, which lag and stop to breathe fire. Digging is slower than walking an open tunnel.
-- **Ghosts**: if left alone, a monster becomes eyes-only and drifts through dirt toward you. Ghosts cannot be pumped, but a falling rock still crushes them, and touching one is fatal.
+- **Monsters** pace in their caves at the start of a round, then chase through tunnels once a walking path exists. If they cannot reach you, they wait, then ghost. Pookas outpace a digging hero and are quicker than Fygars, which lag and stop to breathe fire. Digging is slower than walking an open tunnel. From round 35 the hunt speeds up sharply.
+- **Ghosts**: a disconnected monster becomes eyes-only and travels through dirt toward your tile, entering a tunnel it touches. It stays eyes-only until more than halfway into that tunnel, then appears and chases if a path exists. You can pump a ghost as it enters a tunnel; it appears and inflates. A falling rock still crushes ghosts, and touching one is fatal.
 - **Pump** enemies until they pop. Inflated monsters freeze, and you can walk through them. Enemies popped in deeper layers are worth more, and drakes are worth double when popped horizontally.
-- **Escape**: the last monster of an early round flees to the surface and runs off the left edge. Later leftover Fygars keep hunting.
+- **Escape**: the last monster flees to the surface and runs off the left edge. If it must cross dirt, it ghosts upward and toward the exit; once it hits a tunnel that leads to the top, it stays in that tunnel. Later leftover Fygars may hunt for a while, then still try to escape.
 - **Rocks** fall when you dig out from under them. Crushing several enemies with one rock scores big.
 - **Gems**: four gems are buried in each round. They appear when you dig or drop a rock through their cell. Deeper gems are worth 100, 200, 400, or 800.
 - **Combos**: pop enemies in quick succession for a score multiplier of up to x8.

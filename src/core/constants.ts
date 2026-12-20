@@ -32,15 +32,20 @@ export const START_Y = 9 * CELL;
 export const PLAYER_SPEED = 0.7;
 /** Hero speed while carving new dirt; slower than walking an open tunnel. */
 export const PLAYER_DIG_SPEED = 0.46;
-export const POOKA_SPEED = 0.46;
+/** Faster than a digging hero so a Pooka can catch him in a fresh tunnel. */
+export const POOKA_SPEED = 0.52;
 export const FYGAR_SPEED = 0.38;
 export const VERT_SPEED_MUL = 1.12;
 export const SURFACE_SPEED_MUL = 0.72;
 export const GHOST_SPEED_MUL = 0.78;
-/** Arcade difficulty jump: monsters roughly double speed. */
-export const ROUND_DOUBLE_SPEED = 36;
-/** From this round, leftover Fygars keep hunting instead of fleeing. */
+/** Arcade difficulty jump: from round 35 a Pooka sits right behind Dig Dug. */
+export const ROUND_DOUBLE_SPEED = 35;
+/** From this round, leftover Fygars hunt for a while before they still try to escape. */
 export const FYGAR_HUNT_ROUND = 12;
+/** Last-Fygar hunt window on later rounds, in ticks. */
+export const FYGAR_HUNT_TICKS = 480;
+/** Dirt-escape heading of the last enemy: up and toward the left exit. */
+export const FLEE_EXIT_DEG = 25;
 export const POP_POINTS = [200, 300, 400, 500];
 export const ROCK_POINTS = [0, 1000, 2500, 4000, 6000, 8000, 10000, 12000, 15000];
 export const BONUS_POINTS = [400, 600, 800, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000];
