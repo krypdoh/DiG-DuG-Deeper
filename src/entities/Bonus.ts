@@ -1,4 +1,4 @@
-import { BONUS_POINTS } from '../core/constants';
+import { BONUS_POINTS, CELL, FIELD_W } from '../core/constants';
 import { Entity } from './Entity';
 
 export type PickupKind = 'vegetable' | 'overdrive' | 'gem';
@@ -24,11 +24,20 @@ export const gemPoints = (stratum: number): number =>
 export class Pickup extends Entity {
   readonly kind: PickupKind;
   readonly veg: VegetableName;
-  readonly gem: GemName;
+  gem: GemName;
   readonly gemStratum: number;
   life: number;
   readonly maxLife: number;
   t = 0;
+  /** Harvest-flight vegetables fly across a lane and can be pumped. */
+  flying = false;
+  vx = 0;
+  vy = 0;
+  gold = false;
+  harvested = false;
+  escaped = false;
+  /** Rainbow gems keep depth scoring but cycle copper/silver/gold/ruby by tint. */
+  gemTint: number | null = null;
 
   constructor(kind: PickupKind, x: number, y: number, life: number, round: number, stratum = 0) {
     super(x, y);
@@ -39,16 +48,32 @@ export class Pickup extends Entity {
     this.life = this.maxLife = life;
   }
 
+  /** Recolor a gem without changing its depth payout. */
+  tintGem(tint: number): void {
+    this.gemTint = tint;
+    this.gem = gemForStratum(tint);
+  }
+
   update(): void {
+    this.savePrev();
     this.t++;
+    if (this.flying) {
+      this.x += this.vx;
+      this.y += this.vy;
+      if (this.x < -CELL || this.x > FIELD_W) {
+        this.escaped = true;
+        this.life = 0;
+      }
+      return;
+    }
     if (this.kind !== 'gem') this.life--;
   }
 
   get expired(): boolean {
     return this.life <= 0;
   }
-  /** Blink during the last two seconds. Gems stay visible until collected. */
+  /** Blink during the last two seconds. Gems and flying harvest stay visible until gone. */
   get visible(): boolean {
-    return this.kind === 'gem' || this.life > 120 || Math.floor(this.life / 6) % 2 === 0;
+    return this.kind === 'gem' || this.flying || this.life > 120 || Math.floor(this.life / 6) % 2 === 0;
   }
 }

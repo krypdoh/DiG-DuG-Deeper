@@ -31,6 +31,13 @@ import { Fygar } from '../entities/Fygar';
 import { Rock } from '../entities/Rock';
 import { Pickup, gemPoints, vegetablePoints } from '../entities/Bonus';
 import type { GemSpawn } from '../world/Level';
+import {
+  bonusAfterClear,
+  generateBonus,
+  harvestPoints,
+  type BonusKind,
+  type BonusLayout,
+} from '../world/BonusRounds';
 import { Renderer, type SceneState } from '../render/Renderer';
 import { HUD } from '../ui/HUD';
 
@@ -64,6 +71,7 @@ export class Game implements GameCtx, SceneState {
   enemies: Enemy[] = [];
   rocks: Rock[] = [];
   pickups: Pickup[] = [];
+  bonusKind: BonusKind | null = null;
   private buriedGems: GemSpawn[] = [];
   round = 1;
   tick = 0;
@@ -93,6 +101,21 @@ export class Game implements GameCtx, SceneState {
   private pops = 0;
   private hitstop = 0;
   private walking = false;
+  private bonusLayout: BonusLayout | null = null;
+  private bonusLeft = 0;
+  private bonusResult: 'perfect' | 'clear' | 'miss' | null = null;
+  private harvestSpawned = 0;
+  private harvestGot = 0;
+  private harvestEscaped = 0;
+  private harvestWait = 0;
+  private harvestGoldLeft = false;
+  private caveFront = 0;
+  private waveIndex = 0;
+  private waveWait = 0;
+  private fragileMarks: { c: number; r: number; at: number }[] = [];
+  private gemsTaken = 0;
+  private gemsTotal = 0;
+  private fragileLast = '';
   private readonly highScores = new HighScores();
   private initials = ['A', 'A', 'A'];
   private cursor = 0;
@@ -161,7 +184,12 @@ export class Game implements GameCtx, SceneState {
   }
 
   killPlayer(cause: DeathCause): boolean {
-    if (this.player.state !== 'alive' || this.mode !== 'playing' || this.cheats.invulnerable) return false;
+    if (this.player.state !== 'alive' || this.cheats.invulnerable) return false;
+    if (this.bonusKind) {
+      if (this.mode === 'bonus') this.finishBonus('miss');
+      return this.mode === 'bonus' || this.mode === 'bonusEnd';
+    }
+    if (this.mode !== 'playing') return false;
     this.player.die(cause);
     this.setMode('dying');
     this.overdrive = 0;
@@ -205,11 +233,21 @@ export class Game implements GameCtx, SceneState {
       const pts = ROCK_POINTS[Math.min(victims.length, ROCK_POINTS.length - 1)];
       this.award(pts, _r.cx, _r.cy - 6, 0xffe14a);
     }
-    if (this.rocksFallen >= 2 && !this.bonusSpawned) {
+    if (this.mode !== 'bonus' && this.rocksFallen >= 2 && !this.bonusSpawned) {
       this.bonusSpawned = true;
       this.pickups.push(new Pickup('vegetable', START_X, START_Y, 600, this.round));
       audio.sfx('bonus');
     }
+  }
+
+  harvestHit(p: Pickup): void {
+    if (!p.flying || p.harvested || p.expired) return;
+    p.harvested = true;
+    p.life = 0;
+    this.harvestGot++;
+    this.award(harvestPoints(this.round, p.gold), p.cx, p.cy - 4, p.gold ? 0xffe14a : 0x9cff8a);
+    audio.sfx('bonus');
+    this.fx.shards(p.cx, p.cy, p.gold ? [0xffe14a, 0xffffff, 0xffa030] : [0xffe14a, 0x9cff8a, 0xffffff], 28, 1);
   }
 
   // ---- flow ----
@@ -227,6 +265,7 @@ export class Game implements GameCtx, SceneState {
   private enterTitle(): void {
     this.setMode('title');
     this.round = 1;
+    this.clearBonus();
     this.loadRound();
     this.player.state = 'hidden';
     audio.playMusic('title');
@@ -238,20 +277,30 @@ export class Game implements GameCtx, SceneState {
     this.lives = 3;
     this.nextLife = EXTRA_LIFE_AT;
     this.round = 1;
+    this.clearBonus();
     this.startRound();
   }
 
   private loadRound(): void {
     const layout = generateLevel(this.round, this.dirt);
-    this.enemies = layout.enemies.map((s) => (s.kind === 'fygar' ? new Fygar(s.x, s.y, s.dir) : new Pooka(s.x, s.y, s.dir)));
+    this.applyLayout(layout.enemies, layout.rocks, layout.gems);
+  }
+
+  private applyLayout(
+    enemies: { kind: 'pooka' | 'fygar'; x: number; y: number; dir: 0 | 1 | 2 | 3 }[],
+    rocks: { x: number; y: number; shape: number }[],
+    gems: GemSpawn[],
+  ): void {
+    this.enemies = enemies.map((s) => (s.kind === 'fygar' ? new Fygar(s.x, s.y, s.dir) : new Pooka(s.x, s.y, s.dir)));
     for (const e of this.enemies) e.resetToSpawn();
-    this.rocks = layout.rocks.map((r) => new Rock(r.x, r.y, r.shape));
-    this.buriedGems = layout.gems.map((g) => ({ ...g }));
+    this.rocks = rocks.map((r) => new Rock(r.x, r.y, r.shape));
+    this.buriedGems = gems.map((g) => ({ ...g }));
     this.pickups = [];
     this.renderer.clearEffects();
   }
 
   private startRound(): void {
+    this.clearBonus();
     this.loadRound();
     this.rocksFallen = 0;
     this.bonusSpawned = false;
@@ -265,6 +314,74 @@ export class Game implements GameCtx, SceneState {
     this.introAcc = 0;
     this.setMode('ready');
     audio.playMusic('roundStart');
+  }
+
+  private clearBonus(): void {
+    this.bonusKind = null;
+    this.bonusLayout = null;
+    this.bonusLeft = 0;
+    this.bonusResult = null;
+    this.harvestSpawned = 0;
+    this.harvestGot = 0;
+    this.harvestEscaped = 0;
+    this.harvestWait = 0;
+    this.harvestGoldLeft = false;
+    this.caveFront = 0;
+    this.waveIndex = 0;
+    this.waveWait = 0;
+    this.fragileMarks = [];
+    this.gemsTaken = 0;
+    this.gemsTotal = 0;
+    this.fragileLast = '';
+  }
+
+  private startBonus(kind: BonusKind): void {
+    this.bonusKind = kind;
+    const layout = generateBonus(kind, this.round, this.dirt);
+    this.bonusLayout = layout;
+    this.applyLayout(layout.enemies, layout.rocks, layout.gems);
+    this.dirt.carveBox(layout.spawnX, layout.spawnY);
+    if (layout.startGhosts) for (const e of this.enemies) e.forceGhost(this);
+    this.rocksFallen = 0;
+    this.bonusSpawned = true;
+    this.pickSpawned = true;
+    this.pops = 0;
+    this.roundT = 0;
+    this.combo = 0;
+    this.bonusLeft = layout.spec.duration;
+    this.bonusResult = null;
+    this.harvestSpawned = 0;
+    this.harvestGot = 0;
+    this.harvestEscaped = 0;
+    this.harvestWait = 40;
+    this.harvestGoldLeft = layout.harvest?.gold ?? false;
+    this.caveFront = ROWS * CELL + 48;
+    this.waveIndex = 0;
+    this.waveWait = 0;
+    this.fragileMarks = [];
+    this.gemsTaken = 0;
+    this.gemsTotal = layout.gems.length;
+    this.overdrive = layout.startOverdrive ? layout.spec.duration + 120 : 0;
+    this.player.spawn(layout.spawnX, layout.spawnY, LEFT);
+    this.intro = false;
+    this.setMode('bonusReady');
+    audio.playMusic(layout.startOverdrive ? 'overdrive' : 'roundStart');
+    audio.sfx('bonus');
+  }
+
+  private finishBonus(result: 'perfect' | 'clear' | 'miss'): void {
+    if (this.mode === 'bonusEnd') return;
+    this.bonusResult = result;
+    this.player.pump.reset();
+    this.setWalking(false);
+    this.overdrive = 0;
+    if (result === 'perfect' && this.bonusLayout) {
+      this.award(this.bonusLayout.spec.perfectBonus, this.player.cx, this.player.cy - 12, 0xffe14a);
+      this.fx.popup(this.player.cx, this.player.cy - 24, 'PERFECT!', 0xff3cc8);
+    }
+    this.setMode('bonusEnd');
+    audio.playMusic('roundClear');
+    audio.sfx(result === 'miss' ? 'inflate' : 'bonus');
   }
 
   private respawn(): void {
@@ -300,7 +417,7 @@ export class Game implements GameCtx, SceneState {
       if (input.pressed('KeyC')) this.hud.toggleCrt();
     }
 
-    if (this.mode === 'playing' && (input.pressed('KeyP') || input.pressed('Escape'))) {
+    if ((this.mode === 'playing' || this.mode === 'bonus') && (input.pressed('KeyP') || input.pressed('Escape'))) {
       this.paused = !this.paused;
       if (this.paused) {
         this.setWalking(false);
@@ -329,10 +446,14 @@ export class Game implements GameCtx, SceneState {
         this.updateEntry();
         break;
       case 'ready':
+      case 'bonusReady':
         this.updateReady();
         break;
       case 'playing':
         this.updatePlaying();
+        break;
+      case 'bonus':
+        this.updateBonus();
         break;
       case 'dying':
         this.player.update(this, input);
@@ -352,6 +473,16 @@ export class Game implements GameCtx, SceneState {
         break;
       case 'roundClear':
         if (this.modeT >= 210) {
+          const bonus = bonusAfterClear(this.round);
+          if (bonus) this.startBonus(bonus);
+          else {
+            this.round++;
+            this.startRound();
+          }
+        }
+        break;
+      case 'bonusEnd':
+        if (this.modeT >= 150) {
           this.round++;
           this.startRound();
         }
@@ -420,6 +551,10 @@ export class Game implements GameCtx, SceneState {
     const p = this.player;
     p.savePrev();
     p.walking = false;
+    if (this.mode === 'bonusReady') {
+      if (this.modeT >= 100) this.beginPlay();
+      return;
+    }
     if (this.intro) {
       // The hero walks in along the surface and digs down to the center, as in the arcade.
       const atX = p.x === START_X;
@@ -440,7 +575,7 @@ export class Game implements GameCtx, SceneState {
 
   private beginPlay(): void {
     this.player.facing = LEFT;
-    this.setMode('playing');
+    this.setMode(this.bonusKind ? 'bonus' : 'playing');
     audio.playMusic(this.overdrive > 0 ? 'overdrive' : 'main');
   }
 
@@ -487,6 +622,180 @@ export class Game implements GameCtx, SceneState {
     }
   }
 
+  private updateBonus(): void {
+    if (this.hitstop > 0) {
+      this.hitstop--;
+      return;
+    }
+    this.roundT++;
+    if (anyCheat(this.cheats)) this.cheated = true;
+    const p = this.player;
+    p.update(this, this.input);
+    this.setWalking(p.walking);
+
+    for (const e of this.enemies) e.update(this);
+    for (const r of this.rocks) r.update(this);
+    this.revealGems();
+    this.tickHarvest();
+    this.tickCaveIn();
+    this.tickFragile();
+    this.tickWaves();
+
+    if (p.state === 'alive') {
+      for (const e of this.enemies) {
+        if (e.dangerous && boxesOverlap(p, e, 3)) {
+          this.killPlayer('enemy');
+          break;
+        }
+      }
+    }
+
+    this.updatePickups();
+    if (this.overdrive > 0) this.overdrive--;
+
+    if (this.mode !== 'bonus') return;
+
+    if (this.bonusLeft > 0) this.bonusLeft--;
+    if (this.bonusObjectiveDone()) {
+      this.finishBonus(this.bonusPerfect() ? 'perfect' : 'clear');
+      return;
+    }
+    if (this.bonusLeft <= 0) this.finishBonus(this.bonusPerfect() ? 'perfect' : 'clear');
+  }
+
+  private tickHarvest(): void {
+    const plan = this.bonusLayout?.harvest;
+    if (!plan) return;
+    if (this.harvestSpawned < plan.quota) {
+      if (--this.harvestWait <= 0) {
+        this.spawnHarvest(plan);
+        this.harvestWait = plan.interval;
+      }
+    }
+  }
+
+  private spawnHarvest(plan: NonNullable<BonusLayout['harvest']>): void {
+    const lane = plan.lanes[this.harvestSpawned % plan.lanes.length] ?? 8;
+    const fromLeft = this.harvestSpawned % 2 === 0;
+    const gold = this.harvestGoldLeft && this.harvestSpawned === plan.quota - 1;
+    if (gold) this.harvestGoldLeft = false;
+    const veg = new Pickup('vegetable', fromLeft ? -CELL : COLS * CELL, lane * CELL, 9999, this.round);
+    veg.flying = true;
+    veg.gold = gold;
+    veg.vx = (fromLeft ? 1 : -1) * plan.speed;
+    this.pickups.push(veg);
+    this.harvestSpawned++;
+  }
+
+  private tickCaveIn(): void {
+    if (!this.bonusLayout?.caveIn) return;
+    // Rise about one cell every 1.6s so a 35s climb stays tense but fair.
+    this.caveFront -= 0.16;
+    this.dirt.fillFromPixelY(this.caveFront);
+    this.dirt.carveBox(this.player.x, this.player.y);
+    if (this.player.y <= CELL) {
+      this.finishBonus(this.gemsTaken >= this.gemsTotal && this.gemsTotal > 0 ? 'perfect' : 'clear');
+      return;
+    }
+    if (this.player.y + CELL > this.caveFront + 10) this.finishBonus('miss');
+  }
+
+  private tickFragile(): void {
+    if (!this.bonusLayout?.fragile) return;
+    const pc = Math.round(this.player.x / CELL);
+    const pr = Math.round(this.player.y / CELL);
+    const key = `${pc},${pr}`;
+    if (this.fragileLast && this.fragileLast !== key) {
+      const [c, r] = this.fragileLast.split(',').map(Number);
+      if (r >= 2) this.fragileMarks.push({ c, r, at: this.roundT + 70 });
+    }
+    this.fragileLast = key;
+    const keep: typeof this.fragileMarks = [];
+    for (const m of this.fragileMarks) {
+      if (this.roundT < m.at) {
+        keep.push(m);
+        continue;
+      }
+      if (m.c === pc && m.r === pr) {
+        keep.push(m);
+        continue;
+      }
+      this.dirt.fillBox(m.c * CELL, m.r * CELL);
+    }
+    this.fragileMarks = keep;
+  }
+
+  private tickWaves(): void {
+    const waves = this.bonusLayout?.waves;
+    if (!waves?.length) return;
+    if (this.activeEnemyCount() > 0 || this.rocks.some((r) => r.state === 'fall')) {
+      this.waveWait = 0;
+      return;
+    }
+    if (this.waveIndex >= waves.length - 1) return;
+    if (++this.waveWait < 50) return;
+    this.waveIndex++;
+    this.waveWait = 0;
+    const next = waves[this.waveIndex] ?? [];
+    for (const s of next) {
+      this.dirt.carveBox(s.x, s.y);
+      const e = s.kind === 'fygar' ? new Fygar(s.x, s.y, s.dir) : new Pooka(s.x, s.y, s.dir);
+      e.resetToSpawn();
+      this.enemies.push(e);
+    }
+    audio.sfx('bonus');
+  }
+
+  private bonusObjectiveDone(): boolean {
+    const kind = this.bonusKind;
+    if (!kind) return false;
+    if (kind === 'harvest') {
+      const plan = this.bonusLayout?.harvest;
+      if (!plan) return false;
+      const flying = this.pickups.some((k) => k.flying && !k.expired);
+      return this.harvestSpawned >= plan.quota && !flying;
+    }
+    if (kind === 'gemRush' || kind === 'rainbow' || kind === 'fragile') {
+      return this.gemsTotal > 0 && this.buriedGems.length === 0 && !this.pickups.some((k) => k.kind === 'gem');
+    }
+    if (kind === 'rockConcert' || kind === 'ghostQuarry' || kind === 'fygarGallery') {
+      return this.activeEnemyCount() === 0 && !this.rocks.some((r) => r.state === 'fall');
+    }
+    if (kind === 'overdrive') {
+      const waves = this.bonusLayout?.waves ?? [];
+      return this.waveIndex >= waves.length - 1 && this.activeEnemyCount() === 0;
+    }
+    if (kind === 'caveIn') return this.player.y <= CELL;
+    return false;
+  }
+
+  private bonusPerfect(): boolean {
+    const kind = this.bonusKind;
+    if (kind === 'harvest') {
+      const plan = this.bonusLayout?.harvest;
+      return !!plan && this.harvestGot >= plan.quota && this.harvestEscaped === 0;
+    }
+    if (kind === 'gemRush' || kind === 'rainbow' || kind === 'fragile') {
+      return this.gemsTotal > 0 && this.gemsTaken >= this.gemsTotal;
+    }
+    if (kind === 'rockConcert' || kind === 'ghostQuarry' || kind === 'fygarGallery' || kind === 'overdrive') {
+      return this.activeEnemyCount() === 0;
+    }
+    if (kind === 'caveIn') return this.player.y <= CELL && this.gemsTaken >= this.gemsTotal;
+    return false;
+  }
+
+  /** DEV: wipe the current hunt so round-clear / bonus flow can be checked quickly. */
+  debugClearHunt(): void {
+    for (const e of this.enemies) e.state = 'dead';
+  }
+
+  /** DEV: jump straight into a bonus for the current round number. */
+  debugStartBonus(kind?: BonusKind): void {
+    const next = kind ?? bonusAfterClear(this.round) ?? 'harvest';
+    this.startBonus(next);
+  }
+
   /** Uncover buried gems whose cell is now open from digging or a falling rock. */
   private revealGems(): void {
     if (!this.buriedGems.length) return;
@@ -499,6 +808,7 @@ export class Game implements GameCtx, SceneState {
         continue;
       }
       const gem = new Pickup('gem', g.x, g.y, 1, this.round, g.stratum);
+      if (this.bonusKind === 'rainbow') gem.tintGem((Math.round(g.x / CELL) + Math.round(g.y / CELL)) % 4);
       this.pickups.push(gem);
       this.fx.shards(gem.cx, gem.cy, GEM_SHARDS[gem.gem] ?? GEM_SHARDS.gold, 18, 0.8);
     }
@@ -511,17 +821,19 @@ export class Game implements GameCtx, SceneState {
     for (const k of this.pickups) {
       k.update();
       if (p.state === 'alive' && !k.expired && boxesOverlap(p, k, 3)) {
+        if (k.flying) continue;
         k.life = 0;
         if (k.kind === 'vegetable') {
           this.award(vegetablePoints(this.round), k.cx, k.cy - 4, 0x9cff8a);
           audio.sfx('bonus');
           this.fx.shards(k.cx, k.cy, [0xffe14a, 0x9cff8a, 0xffffff], 30, 1);
         } else if (k.kind === 'gem') {
-          const pts = gemPoints(k.gemStratum);
+          const pts = gemPoints(k.gemStratum) * (this.bonusKind === 'rainbow' ? 2 : 1);
           const color = k.gem === 'ruby' ? 0xff6a7a : k.gem === 'gold' ? 0xffe14a : k.gem === 'silver' ? 0xd0d8e8 : 0xf0b070;
           this.award(pts, k.cx, k.cy - 4, color);
           audio.sfx('gem');
           this.fx.shards(k.cx, k.cy, GEM_SHARDS[k.gem] ?? GEM_SHARDS.gold, 28, 1.1);
+          this.gemsTaken++;
         } else {
           this.overdrive = OVERDRIVE_TICKS;
           audio.sfx('powerup');
@@ -530,6 +842,12 @@ export class Game implements GameCtx, SceneState {
           this.fx.shards(k.cx, k.cy, [0xff3cc8, 0xfff04a, 0xffffff], 40, 1.3);
           this.fx.shake(0.12);
         }
+      }
+    }
+    for (const k of this.pickups) {
+      if (k.flying && k.escaped && !k.harvested) {
+        this.harvestEscaped++;
+        k.harvested = true;
       }
     }
     this.pickups = this.pickups.filter((k) => !k.expired);
@@ -564,8 +882,17 @@ export class Game implements GameCtx, SceneState {
     hud.setBiome(biomeForRound(this.round).name);
     hud.setLives(this.mode === 'title' ? 2 : Math.max(0, this.lives - 1));
     hud.setCombo(this.combo, this.mode === 'playing' && this.tick - this.lastPopTick < COMBO_WINDOW);
-    hud.setOverdrive(this.overdrive / OVERDRIVE_TICKS);
+    hud.setOverdrive(this.bonusKind && this.bonusLayout?.startOverdrive ? Math.max(this.overdrive, 1) / Math.max(this.bonusLayout.spec.duration, 1) : this.overdrive / OVERDRIVE_TICKS);
     hud.setCheats(anyCheat(this.cheats));
+    const bonusHud =
+      this.bonusKind && this.bonusLayout && (this.mode === 'bonusReady' || this.mode === 'bonus' || this.mode === 'bonusEnd')
+        ? {
+            title: this.bonusLayout.spec.title,
+            objective: this.bonusLayout.spec.objective,
+            seconds: Math.ceil(this.bonusLeft / 60),
+          }
+        : null;
+    hud.setBonus(bonusHud);
     hud.showTitle(this.mode === 'title');
     const flash = Math.floor(this.tick / 10) % 2 === 0;
     hud.showScores(this.mode === 'scores' ? this.highScores.entries : null, this.lastRank, flash);
@@ -585,11 +912,22 @@ export class Game implements GameCtx, SceneState {
           this.intro ? biomeForRound(this.round).name : 'READY!',
         );
         break;
+      case 'bonusReady':
+        hud.message('BONUS!', this.bonusLayout?.spec.title ?? 'BONUS', '#ff3cc8');
+        break;
       case 'playing':
+      case 'bonus':
         hud.message(this.paused ? 'PAUSED' : null, this.paused ? 'P TO RESUME' : null);
         break;
       case 'roundClear':
         hud.message('ROUND CLEAR!', null, '#ffe14a');
+        break;
+      case 'bonusEnd':
+        hud.message(
+          this.bonusResult === 'perfect' ? 'PERFECT!' : this.bonusResult === 'miss' ? 'BONUS OVER' : 'TIME UP',
+          this.bonusResult === 'perfect' ? 'BONUS CLEAR' : 'NO LIFE LOST',
+          this.bonusResult === 'perfect' ? '#ffe14a' : '#5fe0ff',
+        );
         break;
       case 'gameOver':
         hud.message('GAME OVER', null, '#ff4a3a');

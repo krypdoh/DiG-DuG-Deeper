@@ -46,6 +46,7 @@ The build uses relative paths, so `dist/` can be hosted from any static web serv
 - **Gems**: four gems are buried in each round. They appear when you dig or drop a rock through their cell. Deeper gems are worth 100, 200, 400, or 800.
 - **Combos**: pop enemies in quick succession for a score multiplier of up to x8.
 - **Bonus vegetable**: appears in the center of the field after two rocks have fallen.
+- **Bonus rounds**: after rounds 3, 7, 12, 18, 25, 33, 42, 50, then every 10th round, a short score-only bonus plays. The round number stays put, a miss costs no life, and a perfect clear pays extra.
 - **Overdrive**: grab the guitar pick power-up for a longer, piercing pump that hooks every enemy in line, with its own shred soundtrack.
 - **Extra lives** at 10,000 points and every 40,000 after that.
 - The main theme only plays while you walk, and pauses when you stop.

@@ -86,6 +86,8 @@ export class Enemy extends Entity {
   private resume: EnemyState = 'roam';
   /** Rises at dead ends, corners, sealed caves, and while the hero is idle. */
   private ghostMeter = 0;
+  /** Ghost quarry: stay eyes-only and never rematerialize. */
+  stayGhost = false;
 
   constructor(kind: EnemyKind, x: number, y: number, dir: Dir) {
     super(x, y);
@@ -112,6 +114,15 @@ export class Enemy extends Entity {
     this.ghostHold = 0;
     this.ghostLandX = -1;
     this.ghostLandY = -1;
+    this.stayGhost = false;
+  }
+
+  /** Drop straight into ghost mode (bonus quarry). Pump cannot hook these. */
+  forceGhost(ctx: GameCtx): void {
+    this.stayGhost = true;
+    this.becomeGhost(ctx);
+    this.seenDirt = true;
+    this.inDirt = true;
   }
 
   get active(): boolean {
@@ -618,6 +629,7 @@ export class Enemy extends Entity {
    * box must be passable, then snap onto the lane.
    */
   private tryMaterialize(ctx: GameCtx): boolean {
+    if (this.stayGhost) return false;
     const rx = Math.round(this.x);
     const ry = Math.round(this.y);
     if (!ctx.dirt.passable(rx, ry) || ctx.rockBlocks(rx, ry)) return false;

@@ -61,6 +61,40 @@ export class DirtGrid {
     return n;
   }
 
+  /** Close the inner blocks of a 16x16 box (the inverse of carveBox). Sky stays open. */
+  fillBox(x: number, y: number): number {
+    const [sx0, sx1] = this.subRange(x);
+    const [sy0, sy1] = this.subRange(y);
+    let n = 0;
+    for (let sy = sy0; sy <= sy1; sy++) {
+      if (sy < SKY_SUB_ROWS || sy >= SH) continue;
+      for (let sx = sx0; sx <= sx1; sx++) {
+        if (sx < 0 || sx >= SW) continue;
+        const i = sy * SW + sx;
+        if (this.open[i] === 1) {
+          this.open[i] = 0;
+          this.dirty.push(i);
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /** Close every dirt sub-row at or below pixel row `fromPy`. Sky stays open. */
+  fillFromPixelY(fromPy: number): void {
+    const sy0 = Math.max(SKY_SUB_ROWS, Math.floor(fromPy / SUB));
+    for (let sy = sy0; sy < SH; sy++) {
+      for (let sx = 0; sx < SW; sx++) {
+        const i = sy * SW + sx;
+        if (this.open[i] === 1) {
+          this.open[i] = 0;
+          this.dirty.push(i);
+        }
+      }
+    }
+  }
+
   /** Dig a straight tunnel from cell (c0,r0) to (c1,r1) as one continuous run. */
   carveRun(c0: number, r0: number, c1: number, r1: number): void {
     const n = Math.max(Math.abs(c1 - c0), Math.abs(r1 - r0)) * CELL;

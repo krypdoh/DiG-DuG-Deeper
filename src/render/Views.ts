@@ -541,6 +541,8 @@ export class PickupView implements View {
     this.root.rotation.y = this.isPick || this.isGem ? tick * 0.06 : Math.sin(tick * 0.05) * 0.5;
     if (this.isPick) this.mat.emissive.setHex(tick % 20 < 10 ? 0x601848 : 0x300a28);
     else if (this.isGem) this.mat.emissive.setHex(tick % 24 < 12 ? 0x403010 : 0x181008);
+    else if (p.gold) this.mat.emissive.setHex(tick % 12 < 6 ? 0x806010 : 0x302000);
+    else if (p.flying) this.mat.emissive.setHex(0x102010);
   }
 
   dispose(): void {

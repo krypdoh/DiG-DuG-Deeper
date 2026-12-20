@@ -68,6 +68,10 @@ export class HUD {
   private readonly cheats: PixelLabel;
   private readonly msg1: PixelLabel;
   private readonly msg2: PixelLabel;
+  private readonly bonusWrap: HTMLDivElement;
+  private readonly bonusTitle: PixelLabel;
+  private readonly bonusObj: PixelLabel;
+  private readonly bonusTime: PixelLabel;
   private readonly title: HTMLDivElement;
   private readonly titleHi: PixelLabel;
   private readonly pressStart: PixelLabel;
@@ -109,6 +113,12 @@ export class HUD {
     const center = div(this.root, 'center');
     this.msg1 = new PixelLabel(center, CYAN, 5);
     this.msg2 = new PixelLabel(center, YELLOW, 4);
+
+    this.bonusWrap = div(this.root, 'bonus-banner');
+    this.bonusTitle = new PixelLabel(this.bonusWrap, PINK, 3);
+    this.bonusObj = new PixelLabel(this.bonusWrap, YELLOW, 2);
+    this.bonusTime = new PixelLabel(this.bonusWrap, CYAN, 3);
+    this.setBonus(null);
 
     this.title = div(this.root, 'title');
     const spacer = div(this.title, 'title-spacer');
@@ -187,6 +197,13 @@ export class HUD {
   }
   setCheats(on: boolean): void {
     this.cheats.el.style.display = on ? 'block' : 'none';
+  }
+  setBonus(info: { title: string; objective: string; seconds: number } | null): void {
+    this.bonusWrap.style.display = info ? 'flex' : 'none';
+    if (!info) return;
+    this.bonusTitle.set(info.title, PINK);
+    this.bonusObj.set(info.objective, YELLOW);
+    this.bonusTime.set(`TIME ${String(Math.max(0, info.seconds)).padStart(2, '0')}`, info.seconds <= 5 ? RED : CYAN);
   }
   message(line1: string | null, line2: string | null = null, color1 = CYAN): void {
     this.msg1.el.style.display = line1 ? 'block' : 'none';

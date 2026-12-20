@@ -86,6 +86,20 @@ export class Pump {
           }
           // Test the whole hose, not just the tip, so enemies stepping into the line
           // behind the tip (or grazing it) are caught. Nearest enemy first.
+          for (const veg of ctx.pickups) {
+            if (!veg.flying || veg.harvested || veg.expired) continue;
+            if (!this.hoseHits(p, veg)) continue;
+            ctx.harvestHit(veg);
+            ctx.fx.shake(0.04);
+            this.pumps++;
+            this.pumpAge = 0;
+            if (!od) {
+              this.len = Math.max(6, Math.min(this.len, this.distAlong(p, veg)));
+              this.state = 'miss';
+              this.t = 0;
+              return;
+            }
+          }
           const hits = ctx.enemies
             .filter((e) => e.hookable && !this.hooked.includes(e) && this.hoseHits(p, e))
             .sort((a, b) => this.distAlong(p, a) - this.distAlong(p, b));
@@ -155,7 +169,7 @@ export class Pump {
   }
 
   /** Does the hose (hero's edge to the tip, along his center line) touch the enemy's box? */
-  private hoseHits(p: Player, e: Enemy): boolean {
+  private hoseHits(p: Player, e: { x: number; y: number }): boolean {
     const horiz = isHoriz(this.dir);
     const line = horiz ? p.cy : p.cx;
     const lo = horiz ? e.y : e.x;
@@ -169,7 +183,7 @@ export class Pump {
   }
 
   /** Distance from the hero's center to the near edge of the enemy along the hose. */
-  private distAlong(p: Player, e: Enemy): number {
+  private distAlong(p: Player, e: { cx: number; cy: number }): number {
     const horiz = isHoriz(this.dir);
     const d = horiz ? (e.cx - p.cx) * DX[this.dir] : (e.cy - p.cy) * DY[this.dir];
     return Math.max(0, d - 7);

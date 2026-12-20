@@ -2,8 +2,10 @@ import type { DirtGrid } from '../world/DirtGrid';
 import type { Player } from '../entities/Player';
 import type { Enemy } from '../entities/Enemy';
 import type { Rock } from '../entities/Rock';
+import type { Pickup } from '../entities/Bonus';
 import type { SfxName } from './sound';
 import type { Cheats } from './Cheats';
+import type { BonusKind } from '../world/BonusRounds';
 
 /** Render-side effects the simulation can trigger. Positions are logical pixels. */
 export interface Effects {
@@ -15,7 +17,18 @@ export interface Effects {
 
 export type DeathCause = 'enemy' | 'fire' | 'rock';
 
-export type GameMode = 'title' | 'ready' | 'playing' | 'dying' | 'roundClear' | 'gameOver' | 'enterName' | 'scores';
+export type GameMode =
+  | 'title'
+  | 'ready'
+  | 'playing'
+  | 'dying'
+  | 'roundClear'
+  | 'bonusReady'
+  | 'bonus'
+  | 'bonusEnd'
+  | 'gameOver'
+  | 'enterName'
+  | 'scores';
 
 /** What entities may see and call on the running game. */
 export interface GameCtx {
@@ -23,6 +36,8 @@ export interface GameCtx {
   readonly player: Player;
   readonly enemies: readonly Enemy[];
   readonly rocks: readonly Rock[];
+  readonly pickups: readonly Pickup[];
+  readonly bonusKind: BonusKind | null;
   readonly round: number;
   readonly tick: number;
   /** Ticks of play in the current round (drives the enemies' speed creep). */
@@ -37,4 +52,5 @@ export interface GameCtx {
   enemyPopped(e: Enemy, horizontal: boolean): void;
   rockLanded(r: Rock, crushed: Enemy[]): void;
   activeEnemyCount(): number;
+  harvestHit(p: Pickup): void;
 }

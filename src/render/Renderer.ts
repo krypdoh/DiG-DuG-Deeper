@@ -156,7 +156,12 @@ export class Renderer implements Effects {
       this.shootHead.visible = false;
       for (const bit of this.shootTrail) bit.visible = false;
     }
-    const live = s.mode === 'playing' || s.mode === 'ready' || s.mode === 'dying';
+    const live =
+      s.mode === 'playing' ||
+      s.mode === 'ready' ||
+      s.mode === 'dying' ||
+      s.mode === 'bonus' ||
+      s.mode === 'bonusReady';
     if (live && this.shootLife <= 0 && this.shootingLeft > 0 && s.tick >= this.nextShootAt) {
       this.spawnShootingStar();
       this.shootingLeft--;
