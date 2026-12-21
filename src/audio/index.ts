@@ -2,7 +2,7 @@ import { AudioEngine } from './AudioEngine';
 import { Music } from './Music';
 import { Sfx } from './Sfx';
 
-export type SfxName = 'pump' | 'inflate' | 'pop' | 'rockWobble' | 'rockFall' | 'rockCrush' | 'fire' | 'death' | 'bonus' | 'powerup' | 'extraLife' | 'dig' | 'gem';
+export type SfxName = 'pump' | 'inflate' | 'pop' | 'rockWobble' | 'rockFall' | 'rockCrush' | 'fire' | 'death' | 'bonus' | 'powerup' | 'extraLife' | 'dig' | 'gem' | 'firework';
 export type MusicTrack = 'title' | 'roundStart' | 'main' | 'overdrive' | 'roundClear' | 'gameOver';
 
 const MUTE_KEY = 'dd_muted';

@@ -18,6 +18,7 @@ import { CowUfoView } from './CowUfoView';
 import type { CowUfo } from '../entities/CowUfo';
 import { DigDugConstellation } from './Constellation';
 import { FloodView } from './FloodView';
+import { Fireworks } from './Fireworks';
 import type { Flood, HoleSpawn } from '../world/Flood';
 
 export interface SceneState {
@@ -87,6 +88,7 @@ export class Renderer implements Effects {
   private shootVY = 0;
   private readonly constellation = new DigDugConstellation();
   private readonly floodView = new FloodView();
+  private readonly fireworks = new Fireworks();
 
   constructor(canvas: HTMLCanvasElement, dirt: DirtGrid) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -128,7 +130,7 @@ export class Renderer implements Effects {
     this.shootHead.visible = false;
     this.shootHead.frustumCulled = false;
     this.scene.add(this.shootHead);
-    this.scene.add(this.constellation.group);
+    this.scene.add(this.constellation.group, this.fireworks.mesh);
     for (let i = 0; i < 5; i++) {
       const bit = new THREE.Mesh(
         unitBox,
@@ -373,13 +375,19 @@ export class Renderer implements Effects {
     return this.constellation.phase;
   }
 
-  /** Per-simulation-tick effect updates. */
-  tick(): void {
+  /** Three seconds of fireworks over the field. No score or gameplay effect. */
+  playFireworks(): void {
+    this.fireworks.play();
+  }
+
+  /** Per-simulation-tick effect updates; returns how many fireworks burst this tick. */
+  tick(): number {
     this.particles.update();
     this.popups.update();
     this.constellation.tick();
     this.shakeAmt *= 0.86;
     if (this.shakeAmt < 0.002) this.shakeAmt = 0;
+    return this.fireworks.tick();
   }
 
   clearEffects(): void {

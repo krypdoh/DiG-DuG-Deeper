@@ -9,8 +9,15 @@ const DIRT_SH = SH - TOP_SY;
 const FLUID_Z = 0.39;
 const MARKER_Z = 0.5;
 
-/** Body and surface colors (RGBA) per fluid. */
-const PALETTE: Record<FluidKind, { body: number[][]; surface: number[] }> = {
+interface Palette {
+  body: number[][];
+  surface: number[];
+  /** Lip of the rolling wave at the leading edge. */
+  crest: number[];
+}
+
+/** Body, surface and crest colors (RGBA) per fluid. */
+const PALETTE: Record<FluidKind, Palette> = {
   water: {
     body: [
       [40, 110, 230, 150],
@@ -18,6 +25,7 @@ const PALETTE: Record<FluidKind, { body: number[][]; surface: number[] }> = {
       [52, 126, 240, 150],
     ],
     surface: [170, 225, 255, 210],
+    crest: [235, 250, 255, 235],
   },
   magma: {
     body: [
@@ -26,8 +34,20 @@ const PALETTE: Record<FluidKind, { body: number[][]; surface: number[] }> = {
       [255, 120, 20, 240],
     ],
     surface: [255, 230, 90, 250],
+    crest: [255, 250, 190, 255],
   },
 };
+
+/**
+ * Leading-edge wave per fluid: how far (blocks) the edge pulls back at full
+ * ebb, how fast it rolls, and how thick the bright lip is.
+ */
+const WAVE: Record<FluidKind, { amp: number; speed: number; crest: number }> = {
+  water: { amp: 11, speed: 0.17, crest: 2.5 },
+  magma: { amp: 7, speed: 0.1, crest: 2 },
+};
+/** Ticks for the wave to settle once the edge stops moving (and to build back up). */
+const WAVE_SETTLE = 50;
 const MARKER_COLOR: Record<FluidKind, number> = { water: 0x5fe0ff, magma: 0xff7a1a };
 
 function hash(a: number, b: number): number {
@@ -47,6 +67,10 @@ export class FloodView {
   private readonly marker = new THREE.Group();
   private readonly markerMat: THREE.MeshBasicMaterial;
   private version = -1;
+  /** 0..1: how strongly the leading edge is rolling right now. */
+  private surge = 0;
+  private lastT = 0;
+  private shown = 0;
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -88,21 +112,28 @@ export class FloodView {
   }
 
   sync(flood: Flood, hole: HoleSpawn | null, reveal: boolean, frame: number): void {
+    let redraw = false;
     if (flood.version !== this.version) {
       this.version = flood.version;
-      this.img.data.fill(0);
-      flood.changed.length = 0;
-      this.upload();
+      this.surge = 0;
+      this.lastT = flood.t;
+      redraw = true;
     }
     if (flood.changed.length) {
-      const pal = PALETTE[flood.kind];
-      for (const i of flood.changed) {
-        this.paint(flood, i, pal);
-        if (i + SW < SW * SH && flood.fluid[i + SW] === 1) this.paint(flood, i + SW, pal);
-      }
       flood.changed.length = 0;
-      this.upload();
+      redraw = true;
     }
+    // The wave runs on simulation ticks, so it looks the same at any frame rate and freezes on pause.
+    const dt = Math.max(0, flood.t - this.lastT);
+    this.lastT = flood.t;
+    if (dt > 0) {
+      const target = flood.active && flood.advancing ? 1 : 0;
+      const step = dt / WAVE_SETTLE;
+      const surge = target > this.surge ? Math.min(1, this.surge + step) : Math.max(0, this.surge - step);
+      if (surge > 0 || this.surge > 0) redraw = true;
+      this.surge = surge;
+    }
+    if (redraw) this.redraw(flood, flood.t);
     if (flood.active) {
       const pulse = flood.kind === 'magma' ? 1 + Math.sin(frame * 0.12) * 0.12 : 1 + Math.sin(frame * 0.08) * 0.05;
       this.mat.color.setScalar(pulse);
@@ -115,18 +146,56 @@ export class FloodView {
     }
   }
 
-  private paint(flood: Flood, i: number, pal: { body: number[][]; surface: number[] }): void {
-    const sx = i % SW;
-    const sy = Math.floor(i / SW);
-    if (sy < TOP_SY) return;
-    const surface = sy === TOP_SY || flood.fluid[i - SW] !== 1;
-    const c = surface ? pal.surface : pal.body[Math.floor(hash(sx >> 1, sy >> 1) * pal.body.length)];
-    const o = ((sy - TOP_SY) * SW + sx) * 4;
+  /**
+   * How far (blocks) behind the true edge the drawn fluid stops at this block:
+   * a swell that rolls along the edge, so it surges forward and pulls back
+   * unevenly, with the whole wave slowly building and easing off.
+   */
+  private ebb(flood: Flood, sx: number, sy: number, tick: number): number {
+    const w = WAVE[flood.kind];
+    const t = tick * w.speed;
+    const roll =
+      Math.sin(t + sx * 0.5 + sy * 0.37) * 0.5 +
+      Math.sin(t * 0.53 - sx * 0.23 + sy * 0.61) * 0.3 +
+      Math.sin(t * 2.3 + sx * 0.9 - sy * 0.8) * 0.2;
+    const breath = 0.55 + 0.45 * Math.sin(t * 0.31);
+    return w.amp * this.surge * breath * (0.5 + 0.5 * roll);
+  }
+
+  private redraw(flood: Flood, tick: number): void {
     const d = this.img.data;
-    d[o] = c[0];
-    d[o + 1] = c[1];
-    d[o + 2] = c[2];
-    d[o + 3] = c[3];
+    if (this.shown) d.fill(0);
+    this.shown = 0;
+    const pal = PALETTE[flood.kind];
+    const crest = WAVE[flood.kind].crest;
+    const rolling = this.surge > 0;
+    const behind = (i: number): number => flood.steps - flood.fillStep[i];
+    const drawn = (i: number): boolean => {
+      if (i < 0 || flood.fluid[i] !== 1) return false;
+      if (!rolling) return true;
+      return behind(i) >= this.ebb(flood, i % SW, Math.floor(i / SW), tick);
+    };
+    for (const i of flood.filled) {
+      const sx = i % SW;
+      const sy = Math.floor(i / SW);
+      if (sy < TOP_SY) continue;
+      let lip = false;
+      if (rolling) {
+        const cut = this.ebb(flood, sx, sy, tick);
+        const b = behind(i);
+        if (b < cut) continue;
+        lip = b < cut + crest;
+      }
+      const surface = sy === TOP_SY || !drawn(i - SW);
+      const c = lip ? pal.crest : surface ? pal.surface : pal.body[Math.floor(hash(sx >> 1, sy >> 1) * pal.body.length)];
+      const o = ((sy - TOP_SY) * SW + sx) * 4;
+      d[o] = c[0];
+      d[o + 1] = c[1];
+      d[o + 2] = c[2];
+      d[o + 3] = c[3];
+      this.shown++;
+    }
+    this.upload();
   }
 
   private upload(): void {

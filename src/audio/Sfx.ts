@@ -76,6 +76,7 @@ export class Sfx {
       case 'extraLife': return this.extraLife(out, t);
       case 'dig': return this.dig(out, t);
       case 'gem': return this.gem(out, t);
+      case 'firework': return this.firework(out, t);
     }
   }
 
@@ -256,6 +257,17 @@ export class Sfx {
     this.lastDig = t;
     const f = 2500 + Math.random() * 2000;
     this.noise(out, 'bandpass', f, f, t, 0.02, 0.06, 3, 0.001);
+  }
+
+  private firework(out: AudioNode, t: number): void {
+    // Muffled boom, then a spray of crackles as the sparks spread.
+    this.noise(out, 'lowpass', 900, 120, t, 0.45, 0.6, 0.7, 0.002);
+    this.tone(out, 'sine', 110, 38, t, 0.3, 0.35, 0.002);
+    for (let i = 0; i < 7; i++) {
+      const at = t + 0.12 + Math.random() * 0.45;
+      const f = 3500 + Math.random() * 3500;
+      this.noise(out, 'bandpass', f, f, at, 0.025, 0.25, 4, 0.001);
+    }
   }
 
   private gem(out: AudioNode, t: number): void {

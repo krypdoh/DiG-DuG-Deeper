@@ -32,6 +32,14 @@ export class Flood {
   t = 0;
   /** Blocks filled since the renderer last looked. */
   readonly changed: number[] = [];
+  /** Every filled block, in fill order. */
+  readonly filled: number[] = [];
+  /** Leading-edge steps taken; each step moves the edge one block. */
+  steps = 0;
+  /** Step on which each block filled, so `steps - fillStep[i]` is its distance behind the edge. */
+  readonly fillStep = new Uint32Array(SW * SH);
+  /** Highest (smallest) block row the fluid has reached; SH while dry. */
+  topSy = SH;
   /** Bumped whenever the fluid is drained. */
   version = 0;
   private readonly queued = new Uint8Array(SW * SH);
@@ -49,7 +57,21 @@ export class Flood {
     this.active = false;
     this.t = 0;
     this.changed.length = 0;
+    this.filled.length = 0;
+    this.steps = 0;
+    this.fillStep.fill(0);
+    this.topSy = SH;
     this.version++;
+  }
+
+  /** Is the leading edge still moving somewhere? */
+  get advancing(): boolean {
+    return this.front.length > 0;
+  }
+
+  /** Has the fluid risen to pixel row `py` (or above it) anywhere in the field? */
+  reachedY(py: number): boolean {
+    return this.topSy * SUB <= py;
   }
 
   /** Spring a hole whose 16x16 cell has its top-left at pixel (px, py). */
@@ -95,6 +117,7 @@ export class Flood {
     if (this.front.length === 0) return false;
     const cur = this.front;
     this.front = [];
+    this.steps++;
     for (const i of cur) {
       this.queued[i] = 0;
       if (this.fluid[i] === 1 || this.dirt.open[i] !== 1) continue;
@@ -113,7 +136,11 @@ export class Flood {
 
   private fill(i: number): void {
     this.fluid[i] = 1;
+    this.fillStep[i] = this.steps;
     this.changed.push(i);
+    this.filled.push(i);
+    const sy = Math.floor(i / SW);
+    if (sy < this.topSy) this.topSy = sy;
     const sx = i % SW;
     if (sx > 0) this.enqueue(i - 1);
     if (sx < SW - 1) this.enqueue(i + 1);

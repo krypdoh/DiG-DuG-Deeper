@@ -209,8 +209,12 @@ export class DirtRenderer {
   private isOpen(sx: number, sy: number): boolean {
     if (sy < TOP_SY) return true;
     if (sy >= SH) return false;
-    const dx = jag(Math.round(sx / CELL_SUBS), Math.floor(sy / JAG_RUN), 0);
-    const dy = jag(Math.round(sy / CELL_SUBS), Math.floor(sx / JAG_RUN), 1);
+    // The field's outer edges stay straight: a wobble there leaves loose teeth
+    // on the bottom row's floor (in front of the graffiti) or breaches the sides.
+    const bx = Math.round(sx / CELL_SUBS);
+    const by = Math.round(sy / CELL_SUBS);
+    const dx = bx <= 0 || bx >= COLS ? 0 : jag(bx, Math.floor(sy / JAG_RUN), 0);
+    const dy = by >= ROWS ? 0 : jag(by, Math.floor(sx / JAG_RUN), 1);
     const x = Math.max(0, Math.min(SW - 1, sx + dx));
     const y = Math.max(TOP_SY, Math.min(SH - 1, sy + dy));
     return this.dirt.open[y * SW + x] === 1;

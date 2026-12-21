@@ -88,6 +88,11 @@ const COW_UFO_WINDOW = 600;
 const HOLE_REVEAL_TICKS = 180;
 /** How long the flood warning stays up. */
 const FLOOD_MSG_TICKS = 240;
+/** Enemies one rock must crush to set off fireworks. */
+const FIREWORK_CRUSH = 3;
+/** F-F-F secret: presses in a row, each within this many ticks of the last. */
+const FIREWORK_KEY_PRESSES = 3;
+const FIREWORK_KEY_GAP = 60;
 const FLUID_SHARDS: Record<FluidKind, readonly number[]> = {
   water: [0x5fe0ff, 0x2a7fff, 0xffffff, 0xaee8ff],
   magma: [0xff7a1a, 0xffe14a, 0xff3a10, 0xfff0a0],
@@ -170,6 +175,8 @@ export class Game implements GameCtx, SceneState {
   private holeRevealT = 0;
   private cowCStreak = 0;
   private cowWindowUntil = -1;
+  private fireworkFStreak = 0;
+  private lastFireworkF = -9999;
   private cowPlayed = false;
   /** DEV override for the 5% roll; null uses COW_UFO_CHANCE. */
   debugCowChance: number | null = null;
@@ -290,6 +297,7 @@ export class Game implements GameCtx, SceneState {
       const pts = ROCK_POINTS[Math.min(victims.length, ROCK_POINTS.length - 1)];
       this.award(pts, _r.cx, _r.cy - 6, 0xffe14a);
     }
+    if (victims.length >= FIREWORK_CRUSH) this.renderer.playFireworks();
     if (this.mode !== 'bonus' && !this.inAttract && this.rocksFallen >= 2 && !this.bonusSpawned) {
       this.bonusSpawned = true;
       this.pickups.push(new Pickup('vegetable', START_X, START_Y, 600, this.round));
@@ -653,7 +661,8 @@ export class Game implements GameCtx, SceneState {
         break;
     }
     this.tickCowUfo();
-    this.renderer.tick();
+    this.tickFireworkKeys();
+    if (this.renderer.tick() > 0) audio.sfx('firework');
     input.consume();
   }
 
@@ -1101,6 +1110,26 @@ export class Game implements GameCtx, SceneState {
     this.cowUfo.update();
   }
 
+  /** F-F-F secret: three F presses in a row launch fireworks. */
+  private tickFireworkKeys(): void {
+    if (this.mode === 'enterName') {
+      this.fireworkFStreak = 0;
+      return;
+    }
+    for (const code of this.input.pressedCodes) {
+      if (code !== 'KeyF') {
+        this.fireworkFStreak = 0;
+        continue;
+      }
+      if (this.tick - this.lastFireworkF > FIREWORK_KEY_GAP) this.fireworkFStreak = 0;
+      this.lastFireworkF = this.tick;
+      if (++this.fireworkFStreak >= FIREWORK_KEY_PRESSES) {
+        this.fireworkFStreak = 0;
+        this.renderer.playFireworks();
+      }
+    }
+  }
+
   /** Hidden hole: H reveals it, opening its cell springs the flood, and the flood drowns whoever it covers. */
   private tickHole(): void {
     if (this.holeRevealT > 0) this.holeRevealT--;
@@ -1117,6 +1146,12 @@ export class Game implements GameCtx, SceneState {
     if (!flood.active) return;
     const p = this.player;
     if (p.state === 'alive' && flood.submerged(p.x, p.y)) this.killPlayer(flood.kind);
+    // Each enemy holds its ground until the fluid touches the bottom edge of the row it's on.
+    for (const e of this.enemies) {
+      if (!e.active || e.isFleeing) continue;
+      const levelBottom = (Math.round(e.y / CELL) + 1) * CELL - 1;
+      if (flood.reachedY(levelBottom)) e.startFlee(this);
+    }
     for (const e of this.enemies) {
       if (!DROWNABLE.has(e.state) || !flood.submerged(e.x, e.y)) continue;
       e.state = 'dead';
@@ -1129,7 +1164,6 @@ export class Game implements GameCtx, SceneState {
     this.holeRevealT = 0;
     this.flood.start(hole.kind, hole.x, hole.y);
     this.floodMsgT = FLOOD_MSG_TICKS;
-    for (const e of this.enemies) if (e.active) e.startFlee(this);
     this.fx.shards(hole.x + CELL / 2, hole.y + CELL / 2, FLUID_SHARDS[hole.kind], 40, 1.4);
     this.fx.shake(0.3);
     audio.sfx('rockCrush');

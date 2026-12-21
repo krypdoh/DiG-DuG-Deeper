@@ -1,9 +1,15 @@
-import { CELL, SUB } from '../core/constants';
+import { CELL, MARGIN, SUB } from '../core/constants';
 import { SW } from '../world/DirtGrid';
 import logoUrl from '../assets/krypdoh-graffiti.png';
 
 /** Last dirt row is one cell tall; keep the tag inside that band. */
 export const GRAFFITI_H = CELL / SUB;
+/**
+ * Rows of the band the tag avoids: the tunnel's top wall plus the strip the
+ * tilted camera can't see behind it, and the 1px floor.
+ */
+const TAG_TOP = (MARGIN + 3) / SUB;
+const TAG_BOTTOM = MARGIN / SUB;
 
 /** How much of the tunnel wall grain shows through the paint. */
 const WALL_MIX = 0.34;
@@ -84,11 +90,12 @@ export function paintKrypdoh(
   if (!sctx) return paint;
   sctx.imageSmoothingEnabled = true;
   sctx.imageSmoothingQuality = 'high';
-  const scale = Math.min((SW - 6) / logo.width, GRAFFITI_H / logo.height);
+  const bandH = GRAFFITI_H - TAG_TOP - TAG_BOTTOM;
+  const scale = Math.min((SW - 6) / logo.width, bandH / logo.height);
   const dw = Math.max(1, Math.round(logo.width * scale));
   const dh = Math.max(1, Math.round(logo.height * scale));
   const dx = Math.round((SW - dw) / 2);
-  const dy = dirtH - GRAFFITI_H + Math.round((GRAFFITI_H - dh) / 2);
+  const dy = dirtH - GRAFFITI_H + TAG_TOP + Math.round((bandH - dh) / 2);
   sctx.drawImage(logo, dx, dy, dw, dh);
 
   const src = sctx.getImageData(0, 0, SW, dirtH).data;
