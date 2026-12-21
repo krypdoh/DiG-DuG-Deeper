@@ -35,6 +35,16 @@ function hash(a: number, b: number, c: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+const CELL_SUBS = CELL / SUB;
+/** Length (in blocks) of each straight piece of a ragged tunnel edge. */
+const JAG_RUN = Math.max(1, 2 / SUB);
+
+/** Edge wobble (-1, 0 or +1 blocks) for one run along one cell boundary. */
+function jag(boundary: number, run: number, axis: number): number {
+  const h = hash(boundary, run, axis + 101);
+  return h < 0.3 ? -1 : h > 0.7 ? 1 : 0;
+}
+
 /**
  * The dirt as a wall of small voxels (3 deep). Carved blocks collapse their
  * instances to zero scale; a 70% faded copy of the same layer pixels shows
@@ -190,10 +200,20 @@ export class DirtRenderer {
     return ((sy - TOP_SY) * SW + sx) * LAYERS + l;
   }
 
+  /**
+   * Drawn openness: the dirt grid sampled with a ±1 block wobble in short runs,
+   * so tunnel edges and the thin walls between tunnels look ragged like the
+   * arcade. The offset is keyed on the nearest cell boundary, so both blocks
+   * of a 2-block wall shift together and the wobble never breaks through.
+   */
   private isOpen(sx: number, sy: number): boolean {
-    if (sy < 0) return true;
+    if (sy < TOP_SY) return true;
     if (sy >= SH) return false;
-    return this.dirt.open[sy * SW + sx] === 1;
+    const dx = jag(Math.round(sx / CELL_SUBS), Math.floor(sy / JAG_RUN), 0);
+    const dy = jag(Math.round(sy / CELL_SUBS), Math.floor(sx / JAG_RUN), 1);
+    const x = Math.max(0, Math.min(SW - 1, sx + dx));
+    const y = Math.max(TOP_SY, Math.min(SH - 1, sy + dy));
+    return this.dirt.open[y * SW + x] === 1;
   }
 
   /** Is this dirt block part of a thin horizontal strip (open space directly above and below)? */
@@ -207,7 +227,7 @@ export class DirtRenderer {
   }
 
   private updateBlock(sx: number, sy: number): void {
-    const open = this.dirt.open[sy * SW + sx] === 1;
+    const open = this.isOpen(sx, sy);
     const strip = !open && this.inStrip(sx, sy);
     for (let l = 0; l < LAYERS; l++) {
       const i = this.index(sx, sy, l);
@@ -238,14 +258,19 @@ export class DirtRenderer {
       return;
     }
     if (!this.dirt.dirty.length) return;
+    const touched = new Set<number>();
     for (const i of this.dirt.dirty) {
-      const sx = i % SW;
+      const sx0 = i % SW;
       const sy0 = Math.floor(i / SW);
-      // Carving can turn neighbouring blocks in this column into a thin strip.
-      for (let sy = Math.max(TOP_SY, sy0 - STRIP_MAX); sy <= Math.min(SH - 1, sy0 + STRIP_MAX); sy++) {
-        this.updateBlock(sx, sy);
+      // The jag wobble reaches one block sideways; carving can also turn
+      // neighbouring blocks in a column into a thin strip.
+      for (let sx = Math.max(0, sx0 - 1); sx <= Math.min(SW - 1, sx0 + 1); sx++) {
+        for (let sy = Math.max(TOP_SY, sy0 - STRIP_MAX - 1); sy <= Math.min(SH - 1, sy0 + STRIP_MAX + 1); sy++) {
+          touched.add(sy * SW + sx);
+        }
       }
     }
+    for (const i of touched) this.updateBlock(i % SW, Math.floor(i / SW));
     this.dirt.dirty.length = 0;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.revealGraffiti();

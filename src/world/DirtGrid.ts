@@ -58,13 +58,62 @@ export class DirtGrid {
         }
       }
     }
+    if (n) {
+      const c0 = Math.floor(x / CELL);
+      const r0 = Math.floor(y / CELL);
+      const c1 = Math.floor((x + CELL - 1) / CELL);
+      const r1 = Math.floor((y + CELL - 1) / CELL);
+      for (let r = r0 - 1; r <= r1; r++) for (let c = c0 - 1; c <= c1; c++) this.clearQuad(c, r);
+    }
     return n;
   }
 
-  /** Close the inner blocks of a 16x16 box (the inverse of carveBox). Sky stays open. */
+  private openSub(sx: number, sy: number): void {
+    const i = sy * SW + sx;
+    if (this.open[i] === 0) {
+      this.open[i] = 1;
+      this.dirty.push(i);
+    }
+  }
+
+  /** Is the dug (inner) area of cell (c,r) fully open? */
+  private innerOpen(c: number, r: number): boolean {
+    if (c < 0 || c >= COLS || r < DIRT_TOP_ROW || r >= ROWS) return false;
+    const [sx0, sx1] = this.subRange(c * CELL);
+    const [sy0, sy1] = this.subRange(r * CELL);
+    for (let sy = sy0; sy <= sy1; sy++) {
+      for (let sx = sx0; sx <= sx1; sx++) if (this.open[sy * SW + sx] === 0) return false;
+    }
+    return true;
+  }
+
+  /**
+   * When the 2x2 cells with top-left (c,r) are all dug, remove the cross of
+   * thin walls between them so no posts or slivers are left behind.
+   */
+  private clearQuad(c: number, r: number): void {
+    if (!this.innerOpen(c, r) || !this.innerOpen(c + 1, r) || !this.innerOpen(c, r + 1) || !this.innerOpen(c + 1, r + 1)) return;
+    const [ax0] = this.subRange(c * CELL);
+    const [, ax1] = this.subRange((c + 1) * CELL);
+    const [ay0] = this.subRange(r * CELL);
+    const [, ay1] = this.subRange((r + 1) * CELL);
+    const [, midX0] = this.subRange(c * CELL);
+    const [midX1] = this.subRange((c + 1) * CELL);
+    const [, midY0] = this.subRange(r * CELL);
+    const [midY1] = this.subRange((r + 1) * CELL);
+    for (let sy = ay0; sy <= ay1; sy++) for (let sx = midX0 + 1; sx < midX1; sx++) this.openSub(sx, sy);
+    for (let sy = midY0 + 1; sy < midY1; sy++) for (let sx = ax0; sx <= ax1; sx++) this.openSub(sx, sy);
+  }
+
+  /**
+   * Close a whole 16x16 box (the inverse of carveBox), including its share of
+   * the walls so no carved slivers survive around it. Sky stays open.
+   */
   fillBox(x: number, y: number): number {
-    const [sx0, sx1] = this.subRange(x);
-    const [sy0, sy1] = this.subRange(y);
+    const sx0 = Math.floor(x / SUB);
+    const sx1 = Math.floor((x + CELL - 1) / SUB);
+    const sy0 = Math.floor(y / SUB);
+    const sy1 = Math.floor((y + CELL - 1) / SUB);
     let n = 0;
     for (let sy = sy0; sy <= sy1; sy++) {
       if (sy < SKY_SUB_ROWS || sy >= SH) continue;
