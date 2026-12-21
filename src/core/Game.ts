@@ -170,6 +170,8 @@ export class Game implements GameCtx, SceneState {
     this.hud = new HUD(hudParent);
     this.hi = Math.max(Number(localStorage.getItem(HI_KEY) ?? localStorage.getItem(LEGACY_HI_KEY) ?? 0) || 0, this.highScores.top);
     this.input.onAnyKey = () => void audio.unlock();
+    this.input.onPadChange = (connected) => this.hud.setPadMode(connected);
+    this.hud.setPadMode(this.input.padConnected);
     // The audio module persists mute under this key; it exposes no getter.
     this.hud.setMuted(localStorage.getItem('dd_muted') === '1');
     this.cheatMenu = new CheatMenu(
@@ -328,7 +330,7 @@ export class Game implements GameCtx, SceneState {
 
   private updateAttract(): void {
     const scene = this.attract;
-    if (this.input.pressed('Enter') || !scene) {
+    if (this.input.pressed('Enter') || this.input.pressed('PadA') || !scene) {
       this.attract = null;
       this.newGame();
       return;
@@ -522,6 +524,7 @@ export class Game implements GameCtx, SceneState {
   // ---- per tick ----
   update(): void {
     const input = this.input;
+    input.poll();
     // While typing initials, M and C are letters, not shortcuts.
     if (this.mode !== 'enterName') {
       if (input.pressed('KeyM')) this.hud.setMuted(audio.toggleMute());
@@ -545,7 +548,7 @@ export class Game implements GameCtx, SceneState {
     switch (this.mode) {
       case 'title':
         for (const e of this.enemies) e.animT++;
-        if (input.pressed('Enter')) this.newGame();
+        if (input.pressed('Enter') || input.pressed('PadA')) this.newGame();
         else if (this.modeT >= TITLE_TICKS) this.startAttract(new CastScene(), 'cast');
         break;
       case 'cast':
@@ -554,7 +557,7 @@ export class Game implements GameCtx, SceneState {
         break;
       case 'scores':
         for (const e of this.enemies) e.animT++;
-        if (this.modeT > 30 && input.pressed('Enter')) this.newGame();
+        if (this.modeT > 30 && (input.pressed('Enter') || input.pressed('PadA'))) this.newGame();
         else if (this.modeT >= (this.lastRank >= 0 ? RESULT_SCORES_TICKS : ATTRACT_SCORES_TICKS)) this.enterTitle();
         break;
       case 'enterName':
@@ -1192,7 +1195,7 @@ export class Game implements GameCtx, SceneState {
         break;
       case 'playing':
       case 'bonus':
-        hud.message(this.paused ? 'PAUSED' : null, this.paused ? 'P TO RESUME' : null);
+        hud.message(this.paused ? 'PAUSED' : null, this.paused ? (this.input.padConnected ? 'START TO RESUME' : 'P TO RESUME') : null);
         break;
       case 'roundClear':
         hud.message('ROUND CLEAR!', null, '#ffe14a');

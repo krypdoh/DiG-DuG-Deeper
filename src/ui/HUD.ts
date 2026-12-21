@@ -86,6 +86,9 @@ export class HUD {
   private readonly entryHint: PixelLabel;
   private readonly attract: HTMLDivElement;
   private readonly attractCaption: PixelLabel;
+  private readonly attractPrompt: PixelLabel;
+  /** Prompts say START instead of ENTER while a gamepad is connected. */
+  private padMode = false;
 
   constructor(parent: HTMLElement) {
     this.root = div(parent, 'hud');
@@ -124,7 +127,8 @@ export class HUD {
 
     this.attract = div(this.root, 'attract');
     this.attractCaption = new PixelLabel(this.attract, YELLOW, 3);
-    new PixelLabel(this.attract, WHITE, 3, 'blink').set('PRESS ENTER');
+    this.attractPrompt = new PixelLabel(this.attract, WHITE, 3, 'blink');
+    this.attractPrompt.set('PRESS ENTER');
     this.showAttract(null);
 
     this.title = div(this.root, 'title');
@@ -139,6 +143,7 @@ export class HUD {
       ['P/ESC', 'PAUSE'],
       ['M', 'MUTE'],
       ['C', 'CRT'],
+      ['PAD', 'STICK MOVE  A PUMP  START'],
     ];
     for (const [k, v] of lines) {
       const row = div(help, 'help-row');
@@ -256,7 +261,18 @@ export class HUD {
       l.set(ch === ' ' ? '-' : ch, active ? (state.flashOn ? YELLOW : PINK) : WHITE);
       l.el.classList.toggle('active', active);
     });
-    this.entryHint.set(state.cursor >= 2 ? 'PRESS ENTER TO SAVE' : 'TYPE A-Z OR 0-9');
+    const save = this.padMode ? 'PRESS START TO SAVE' : 'PRESS ENTER TO SAVE';
+    const pick = this.padMode ? 'UP/DOWN PICKS A LETTER' : 'TYPE A-Z OR 0-9';
+    this.entryHint.set(state.cursor >= 2 ? save : pick);
+  }
+
+  /** Switch on-screen prompts between keyboard (ENTER) and gamepad (START) wording. */
+  setPadMode(on: boolean): void {
+    this.padMode = on;
+    const key = on ? 'START' : 'ENTER';
+    this.pressStart.set(`PRESS ${key}`);
+    this.attractPrompt.set(`PRESS ${key}`);
+    this.scoresHint.set(`PRESS ${key} TO PLAY`);
   }
 
   toggleCrt(): void {
