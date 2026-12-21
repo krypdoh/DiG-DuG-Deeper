@@ -1,5 +1,5 @@
 import { CELL, DX, DY, isHoriz, type Dir } from '../core/constants';
-import type { Input } from '../core/Input';
+import type { Pad } from '../core/Input';
 import type { GameCtx } from '../core/types';
 import type { Enemy } from './Enemy';
 import type { Player } from './Player';
@@ -65,7 +65,7 @@ export class Pump {
     return p.cy + DY[this.dir] * len;
   }
 
-  update(ctx: GameCtx, p: Player, input: Input): void {
+  update(ctx: GameCtx, p: Player, input: Pad): void {
     this.prevLen = this.len;
     this.pumpAge++;
     const od = ctx.overdrive > 0;

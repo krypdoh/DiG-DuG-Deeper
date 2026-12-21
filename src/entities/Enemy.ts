@@ -3,13 +3,15 @@ import {
   COLS,
   DX,
   DY,
+  ENEMY_ROUND_SPEED_STEP,
+  ENEMY_SPEED_CAP_ROUND,
+  ENEMY_TIME_RAMP,
   FIELD_H,
   FIELD_W,
   FLEE_EXIT_DEG,
   FYGAR_SPEED,
   GHOST_SPEED_MUL,
   POOKA_SPEED,
-  ROUND_DOUBLE_SPEED,
   ROWS,
   SURFACE_ROW,
   SURFACE_SPEED_MUL,
@@ -172,14 +174,14 @@ export class Enemy extends Entity {
   /**
    * Early Pookas sit below the hero's walk speed so a tunnel chase is tense
    * without being a sprint, but they outpace him while he digs. Fygars lag.
-   * Vertical tunnels are faster, the surface is slower, and from round 35
-   * everyone roughly doubles so a Pooka can sit right behind Dig Dug.
+   * Vertical tunnels are faster and the surface is slower. Round creep stops
+   * at ENEMY_SPEED_CAP_ROUND so late rounds stay hard without turning frantic.
    */
   speed(ctx: GameCtx): number {
     let s = this.kind === 'fygar' ? FYGAR_SPEED : POOKA_SPEED;
-    s *= 1 + Math.min(Math.max(0, ctx.round - 1), 24) * 0.018;
-    s *= 1 + Math.min(ctx.roundT / (60 * 60), 1) * 0.12;
-    if (ctx.round >= ROUND_DOUBLE_SPEED) s *= 2;
+    const rounds = Math.min(Math.max(0, ctx.round - 1), ENEMY_SPEED_CAP_ROUND - 1);
+    s *= 1 + rounds * ENEMY_ROUND_SPEED_STEP;
+    s *= 1 + Math.min(ctx.roundT / (60 * 60), 1) * ENEMY_TIME_RAMP;
     if (this.state !== 'ghost' && !isHoriz(this.dir)) s *= VERT_SPEED_MUL;
     if (this.y <= SURFACE_ROW * CELL + 2) s *= SURFACE_SPEED_MUL;
     if (this.fleeing) s *= 1.08;

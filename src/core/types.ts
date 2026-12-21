@@ -19,6 +19,10 @@ export type DeathCause = 'enemy' | 'fire' | 'rock';
 
 export type GameMode =
   | 'title'
+  /** Attract: the character roll call. */
+  | 'cast'
+  /** Attract: scripted play showing each way to kill. */
+  | 'demo'
   | 'ready'
   | 'playing'
   | 'dying'

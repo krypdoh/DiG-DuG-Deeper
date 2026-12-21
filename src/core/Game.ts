@@ -54,6 +54,7 @@ import {
 import { Renderer, type SceneState } from '../render/Renderer';
 import { HUD } from '../ui/HUD';
 import { CowUfo } from '../entities/CowUfo';
+import { CastScene, DemoScene, type AttractScene } from './Attract';
 
 const HI_KEY = 'digdugdeeper.hiscore';
 const COMBO_WINDOW = 150;
@@ -68,7 +69,7 @@ const GEM_SHARDS: Record<string, readonly number[]> = {
   ruby: [0xff3a4a, 0xff8a90, 0xffffff],
 };
 const INITIAL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
-/** Title attract loop: title for this long, then the high score table. */
+/** Attract loop: title for this long, then the character roll call, the demo, and the high score table. */
 const TITLE_TICKS = 600;
 const ATTRACT_SCORES_TICKS = 420;
 const RESULT_SCORES_TICKS = 600;
@@ -147,6 +148,7 @@ export class Game implements GameCtx, SceneState {
   private lastRank = -1;
   private readonly renderer: Renderer;
   private readonly hud: HUD;
+  private attract: AttractScene | null = null;
   private cowCStreak = 0;
   private cowWindowUntil = -1;
   private cowPlayed = false;
@@ -243,7 +245,8 @@ export class Game implements GameCtx, SceneState {
     const row = Math.round(e.y / CELL);
     let base = POP_POINTS[stratumOfRow(row)];
     if (e.kind === 'fygar' && horizontal) base *= 2;
-    this.combo = this.tick - this.lastPopTick <= COMBO_WINDOW ? Math.min(this.combo + 1, 8) : 1;
+    const chained = !this.inAttract && this.tick - this.lastPopTick <= COMBO_WINDOW;
+    this.combo = chained ? Math.min(this.combo + 1, 8) : 1;
     this.lastPopTick = this.tick;
     const pts = base * this.combo;
     this.award(pts, e.cx, e.cy - 4, this.combo > 1 ? 0xffe14a : 0xffffff);
@@ -266,7 +269,7 @@ export class Game implements GameCtx, SceneState {
       const pts = ROCK_POINTS[Math.min(victims.length, ROCK_POINTS.length - 1)];
       this.award(pts, _r.cx, _r.cy - 6, 0xffe14a);
     }
-    if (this.mode !== 'bonus' && this.rocksFallen >= 2 && !this.bonusSpawned) {
+    if (this.mode !== 'bonus' && !this.inAttract && this.rocksFallen >= 2 && !this.bonusSpawned) {
       this.bonusSpawned = true;
       this.pickups.push(new Pickup('vegetable', START_X, START_Y, 600, this.round));
       audio.sfx('bonus');
@@ -299,6 +302,44 @@ export class Game implements GameCtx, SceneState {
   private setMode(m: GameMode): void {
     this.mode = m;
     this.modeT = 0;
+  }
+
+  /** Roll call or demo: points only pop up and never reach the score or high scores. */
+  private get inAttract(): boolean {
+    return this.mode === 'cast' || this.mode === 'demo';
+  }
+
+  private startAttract(scene: AttractScene, mode: 'cast' | 'demo'): void {
+    this.clearBonus();
+    this.cowUfo.reset();
+    this.round = 1;
+    this.hitstop = 0;
+    this.combo = 0;
+    this.attract = scene;
+    const cast = scene.setup(this);
+    this.enemies = cast.enemies;
+    this.rocks = cast.rocks;
+    this.pickups = [];
+    this.buriedGems = [];
+    this.renderer.clearEffects();
+    this.setMode(mode);
+  }
+
+  private updateAttract(): void {
+    const scene = this.attract;
+    if (this.input.pressed('Enter') || !scene) {
+      this.attract = null;
+      this.newGame();
+      return;
+    }
+    if (this.hitstop > 0) this.hitstop--;
+    else scene.update(this);
+    if (!scene.done) return;
+    if (this.mode === 'cast') this.startAttract(new DemoScene(), 'demo');
+    else {
+      this.attract = null;
+      this.showScoreTable(-1);
+    }
   }
 
   private setWalking(w: boolean): void {
@@ -459,6 +500,10 @@ export class Game implements GameCtx, SceneState {
   }
 
   private award(points: number, px: number, py: number, color = 0xffffff): void {
+    if (this.inAttract) {
+      this.fx.popup(px, py, String(points), color);
+      return;
+    }
     this.score += points;
     this.fx.popup(px, py, String(points), color);
     while (this.score >= this.nextLife) {
@@ -500,7 +545,11 @@ export class Game implements GameCtx, SceneState {
       case 'title':
         for (const e of this.enemies) e.animT++;
         if (input.pressed('Enter')) this.newGame();
-        else if (this.modeT >= TITLE_TICKS) this.showScoreTable(-1);
+        else if (this.modeT >= TITLE_TICKS) this.startAttract(new CastScene(), 'cast');
+        break;
+      case 'cast':
+      case 'demo':
+        this.updateAttract();
         break;
       case 'scores':
         for (const e of this.enemies) e.animT++;
@@ -1100,7 +1149,8 @@ export class Game implements GameCtx, SceneState {
     hud.setHigh(this.hi);
     hud.setRound(this.round);
     hud.setBiome(biomeForRound(this.round).name);
-    hud.setLives(this.mode === 'title' ? 2 : Math.max(0, this.lives - 1));
+    const attract = this.inAttract ? this.attract : null;
+    hud.setLives(this.mode === 'title' || attract ? 2 : Math.max(0, this.lives - 1));
     hud.setCombo(this.combo, this.mode === 'playing' && this.tick - this.lastPopTick < COMBO_WINDOW);
     hud.setOverdrive(this.bonusKind && this.bonusLayout?.startOverdrive ? Math.max(this.overdrive, 1) / Math.max(this.bonusLayout.spec.duration, 1) : this.overdrive / OVERDRIVE_TICKS);
     hud.setCheats(anyCheat(this.cheats));
@@ -1114,6 +1164,8 @@ export class Game implements GameCtx, SceneState {
         : null;
     hud.setBonus(bonusHud);
     hud.showTitle(this.mode === 'title');
+    hud.showAttract(attract?.caption ?? null);
+    this.renderer.setLabels(attract?.labels ?? []);
     const flash = Math.floor(this.tick / 10) % 2 === 0;
     hud.showScores(this.mode === 'scores' ? this.highScores.entries : null, this.lastRank, flash);
     hud.showEntry(
@@ -1121,6 +1173,8 @@ export class Game implements GameCtx, SceneState {
     );
     switch (this.mode) {
       case 'title':
+      case 'cast':
+      case 'demo':
       case 'dying':
       case 'scores':
       case 'enterName':

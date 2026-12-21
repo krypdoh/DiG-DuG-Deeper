@@ -13,7 +13,7 @@ import {
   type Dir,
 } from '../core/constants';
 import { SPEEDUP_FACTOR } from '../core/Cheats';
-import type { Input } from '../core/Input';
+import type { Pad } from '../core/Input';
 import type { DeathCause, GameCtx } from '../core/types';
 import { Entity } from './Entity';
 import { Pump } from './Pump';
@@ -60,7 +60,7 @@ export class Player extends Entity {
     this.pump.reset();
   }
 
-  update(ctx: GameCtx, input: Input): void {
+  update(ctx: GameCtx, input: Pad): void {
     this.savePrev();
     this.walking = false;
     this.digging = false;

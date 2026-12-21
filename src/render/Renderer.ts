@@ -9,7 +9,7 @@ import { biomeForRound } from '../world/Biomes';
 import type { DirtGrid } from '../world/DirtGrid';
 import { DirtRenderer } from './DirtRenderer';
 import { Particles } from './Particles';
-import { Popups } from './VoxelText';
+import { Labels, Popups, type SceneLabel } from './VoxelText';
 import { lambert, spriteMesh, unitBox } from './VoxelModel';
 import logoUrl from '../assets/logo.png';
 import { FLOWER_BIG, FLOWER_SMALL } from './models/sprites';
@@ -44,6 +44,7 @@ export class Renderer implements Effects {
   private readonly dirtView: DirtRenderer;
   private readonly particles = new Particles();
   private readonly popups = new Popups();
+  private readonly labels = new Labels();
   private readonly hero = new HeroView();
   private readonly pump = new PumpView();
   private readonly enemyViews = new Map<Enemy, EnemyView>();
@@ -112,7 +113,7 @@ export class Renderer implements Effects {
 
     this.dirtView = new DirtRenderer(dirt);
     this.scene.add(this.dirtView.group);
-    this.scene.add(this.particles.mesh, this.popups.group, this.hero.root, this.pump.root, this.flowers, this.logo, this.cowUfoView.root);
+    this.scene.add(this.particles.mesh, this.popups.group, this.labels.group, this.hero.root, this.pump.root, this.flowers, this.logo, this.cowUfoView.root);
 
     this.stars = this.buildSky();
     const shootMat = new THREE.MeshBasicMaterial({ color: 0xfff6d0, transparent: true, opacity: 0 });
@@ -349,6 +350,11 @@ export class Renderer implements Effects {
   }
   shake(amount: number): void {
     this.shakeAmt = Math.max(this.shakeAmt, amount);
+  }
+
+  /** Replace the steady in-scene labels (empty clears them). */
+  setLabels(list: readonly SceneLabel[]): void {
+    this.labels.set(list, (px, py) => [toWorldX(px), toWorldY(py)]);
   }
 
   /** Stars form a tiny Dig Dug, hold, then scatter. No score or gameplay effect. */

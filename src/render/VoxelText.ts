@@ -19,26 +19,70 @@ export function textVoxels(text: string, depth: number, colorFor: (row: number, 
   return out;
 }
 
+/** A voxel text mesh centered on its origin; `left` anchors the first glyph there instead. */
+function textMesh(text: string, color: number, size: number, left = false): THREE.InstancedMesh {
+  const vox = textVoxels(text, 2, () => color);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
+  const mesh = new THREE.InstancedMesh(unitBox, mat, Math.max(1, vox.length));
+  const w = text.length * ADVANCE - 1;
+  const ox = left ? 0 : w / 2;
+  const m = new THREE.Matrix4();
+  const col = new THREE.Color();
+  vox.forEach((v, i) => {
+    m.makeScale(size, size, size);
+    m.setPosition((v.x - ox) * size, (GLYPH_H / 2 - v.y) * size, v.z * size);
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, col.setHex(v.c));
+  });
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/** Steady in-scene text (attract names and point values). Positions are logical pixels. */
+export interface SceneLabel {
+  text: string;
+  px: number;
+  py: number;
+  color: number;
+  /** World units per font pixel. */
+  size: number;
+  left?: boolean;
+}
+
+/** Keeps one mesh per distinct label so per-frame `set` calls cost nothing when unchanged. */
+export class Labels {
+  readonly group = new THREE.Group();
+  private readonly meshes = new Map<string, THREE.InstancedMesh>();
+
+  set(list: readonly SceneLabel[], toWorld: (px: number, py: number) => [number, number]): void {
+    const keep = new Set<string>();
+    for (const l of list) {
+      const key = `${l.text}|${l.px}|${l.py}|${l.color}|${l.size}|${l.left ? 1 : 0}`;
+      keep.add(key);
+      if (this.meshes.has(key)) continue;
+      const mesh = textMesh(l.text, l.color, l.size, l.left);
+      const [x, y] = toWorld(l.px, l.py);
+      mesh.position.set(x, y, 0.75);
+      this.meshes.set(key, mesh);
+      this.group.add(mesh);
+    }
+    for (const [key, mesh] of this.meshes) {
+      if (keep.has(key)) continue;
+      this.group.remove(mesh);
+      mesh.dispose();
+      (mesh.material as THREE.Material).dispose();
+      this.meshes.delete(key);
+    }
+  }
+}
+
 /** Floating voxel score numbers that rise and fade out. */
 export class Popups {
   readonly group = new THREE.Group();
   private items: { mesh: THREE.InstancedMesh; life: number; vy: number }[] = [];
 
   add(x: number, y: number, text: string, color: number): void {
-    const vox = textVoxels(text, 2, () => color);
-    const size = 0.075;
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
-    const mesh = new THREE.InstancedMesh(unitBox, mat, Math.max(1, vox.length));
-    const w = text.length * ADVANCE - 1;
-    const m = new THREE.Matrix4();
-    const col = new THREE.Color();
-    vox.forEach((v, i) => {
-      m.makeScale(size, size, size);
-      m.setPosition((v.x - w / 2) * size, (GLYPH_H / 2 - v.y) * size, v.z * size);
-      mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, col.setHex(v.c));
-    });
-    mesh.frustumCulled = false;
+    const mesh = textMesh(text, color, 0.075);
     // Stack popups spawned close together so simultaneous scores stay readable.
     const recent = this.items.filter((i) => i.life > 58 && Math.abs(i.mesh.position.x - x) < 2).length;
     mesh.position.set(x, y + recent * 0.6, 0.75);

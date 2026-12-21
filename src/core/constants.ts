@@ -38,8 +38,12 @@ export const FYGAR_SPEED = 0.38;
 export const VERT_SPEED_MUL = 1.12;
 export const SURFACE_SPEED_MUL = 0.72;
 export const GHOST_SPEED_MUL = 0.78;
-/** Arcade difficulty jump: from round 35 a Pooka sits right behind Dig Dug. */
-export const ROUND_DOUBLE_SPEED = 35;
+/** Per-round enemy speed creep. */
+export const ENEMY_ROUND_SPEED_STEP = 0.018;
+/** Enemy round creep stops here; every later round runs at this pace. */
+export const ENEMY_SPEED_CAP_ROUND = 20;
+/** Extra enemy speed gained over the first in-round minute. */
+export const ENEMY_TIME_RAMP = 0.12;
 /** From this round, leftover Fygars hunt for a while before they still try to escape. */
 export const FYGAR_HUNT_ROUND = 12;
 /** Last-Fygar hunt window on later rounds, in ticks. */

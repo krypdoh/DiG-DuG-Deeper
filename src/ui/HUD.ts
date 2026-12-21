@@ -84,6 +84,8 @@ export class HUD {
   private readonly entryLetters: PixelLabel[] = [];
   private readonly entryScore: PixelLabel;
   private readonly entryHint: PixelLabel;
+  private readonly attract: HTMLDivElement;
+  private readonly attractCaption: PixelLabel;
 
   constructor(parent: HTMLElement) {
     this.root = div(parent, 'hud');
@@ -119,6 +121,11 @@ export class HUD {
     this.bonusObj = new PixelLabel(this.bonusWrap, YELLOW, 2);
     this.bonusTime = new PixelLabel(this.bonusWrap, CYAN, 2);
     this.setBonus(null);
+
+    this.attract = div(this.root, 'attract');
+    this.attractCaption = new PixelLabel(this.attract, YELLOW, 3);
+    new PixelLabel(this.attract, WHITE, 3, 'blink').set('PRESS ENTER');
+    this.showAttract(null);
 
     this.title = div(this.root, 'title');
     const spacer = div(this.title, 'title-spacer');
@@ -214,6 +221,11 @@ export class HUD {
   showTitle(v: boolean): void {
     this.title.style.display = v ? 'flex' : 'none';
     this.root.classList.toggle('on-title', v);
+  }
+  /** Attract roll call / demo caption with the start prompt (null hides it). */
+  showAttract(caption: string | null): void {
+    this.attract.style.display = caption ? 'flex' : 'none';
+    if (caption) this.attractCaption.set(caption);
   }
   /** Show the high score table (null hides it); `highlight` is the rank to flash. */
   showScores(entries: readonly ScoreEntry[] | null, highlight = -1, flashOn = true): void {

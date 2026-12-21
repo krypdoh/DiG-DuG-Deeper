@@ -15,11 +15,18 @@ const EDGE_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyP', 'Escape', 'KeyM', 'Ke
 /** Arrow presses are also recorded as edges (including key repeat) for menu navigation. */
 const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
+/** What the hero reads each tick: the keyboard, or the attract demo's scripted stick. */
+export interface Pad {
+  readonly dir: Dir | null;
+  readonly fire: boolean;
+  readonly firePressed: boolean;
+}
+
 /**
  * Keyboard state. Edge presses are latched until a simulation tick consumes
  * them so a quick tap between ticks is never lost.
  */
-export class Input {
+export class Input implements Pad {
   private held: Dir[] = [];
   private fireDown = false;
   private firePressLatch = false;
