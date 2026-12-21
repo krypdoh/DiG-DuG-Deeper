@@ -10,19 +10,19 @@ export interface HoleSpawn {
   kind: FluidKind;
 }
 
-/** Pixels filled per tick when the hole first springs. */
-const START_RATE: Record<FluidKind, number> = { water: 5, magma: 2.2 };
-/** Fill rate grows by this fraction of the start rate every tick. */
+/** Pixels the leading edge advances per tick when the hole first springs. */
+const START_SPEED: Record<FluidKind, number> = { water: 0.3, magma: 0.14 };
+/** Front speed grows by this fraction of the start speed every tick. */
 const RAMP: Record<FluidKind, number> = { water: 1 / 480, magma: 1 / 720 };
 /** Ticks between scans for freshly dug tunnel that touches the fluid. */
 const RESCAN_TICKS = 20;
 const SKY_SY = (DIRT_TOP_ROW * CELL) / SUB;
 
 /**
- * Water or magma flowing through open tunnel blocks. The lowest reachable
- * block always fills first, so the level pools at the bottom, rises, and
- * spills over ridges into deeper tunnels like a real liquid. It never enters
- * the sky rows.
+ * Water or magma forced up out of a hole and pushed along the tunnels like a
+ * hose: the leading edge advances the same distance down every open branch
+ * each tick (up, down, left and right alike) until all connected tunnel is
+ * full. It never enters the sky rows.
  */
 export class Flood {
   readonly fluid = new Uint8Array(SW * SH);
@@ -35,9 +35,8 @@ export class Flood {
   /** Bumped whenever the fluid is drained. */
   version = 0;
   private readonly queued = new Uint8Array(SW * SH);
-  /** Frontier blocks waiting to fill, bucketed by block row. */
-  private readonly rows: number[][] = Array.from({ length: SH }, () => []);
-  private deepest = -1;
+  /** Blocks the leading edge reaches on its next step. */
+  private front: number[] = [];
   private budget = 0;
 
   constructor(private readonly dirt: DirtGrid) {}
@@ -45,8 +44,7 @@ export class Flood {
   reset(): void {
     this.fluid.fill(0);
     this.queued.fill(0);
-    for (const r of this.rows) r.length = 0;
-    this.deepest = -1;
+    this.front = [];
     this.budget = 0;
     this.active = false;
     this.t = 0;
@@ -59,25 +57,24 @@ export class Flood {
     this.reset();
     this.kind = kind;
     this.active = true;
-    this.enqueue(Math.floor((py + CELL / 2) / SUB) * SW + Math.floor((px + CELL / 2) / SUB));
+    for (let y = py + CELL - 2; y > py && this.front.length === 0; y--) {
+      const sy = Math.floor(y / SUB);
+      for (let x = px + 1; x < px + CELL - 1; x++) this.enqueue(sy * SW + Math.floor(x / SUB));
+    }
   }
 
   update(): void {
     if (!this.active) return;
     this.t++;
-    const base = START_RATE[this.kind];
+    const base = START_SPEED[this.kind];
     this.budget += base * (1 + this.t * RAMP[this.kind]);
     if (this.t % RESCAN_TICKS === 0) this.rescan();
     while (this.budget >= 1) {
-      const i = this.pop();
-      if (i < 0) {
+      this.budget -= 1;
+      if (!this.step()) {
         this.budget = 0;
         break;
       }
-      this.queued[i] = 0;
-      if (this.fluid[i] === 1 || this.dirt.open[i] !== 1) continue;
-      this.fill(i);
-      this.budget -= 1;
     }
   }
 
@@ -93,20 +90,25 @@ export class Flood {
     return this.active && this.at(x + 5, y + 3) && this.at(x + 10, y + 3);
   }
 
+  /** Advance the leading edge one block; false once nothing is left to fill. */
+  private step(): boolean {
+    if (this.front.length === 0) return false;
+    const cur = this.front;
+    this.front = [];
+    for (const i of cur) {
+      this.queued[i] = 0;
+      if (this.fluid[i] === 1 || this.dirt.open[i] !== 1) continue;
+      this.fill(i);
+    }
+    return true;
+  }
+
   private enqueue(i: number): void {
     if (i < 0 || i >= SW * SH) return;
     if (this.queued[i] === 1 || this.fluid[i] === 1 || this.dirt.open[i] !== 1) return;
-    const sy = Math.floor(i / SW);
-    if (sy < SKY_SY) return;
+    if (Math.floor(i / SW) < SKY_SY) return;
     this.queued[i] = 1;
-    this.rows[sy].push(i);
-    if (sy > this.deepest) this.deepest = sy;
-  }
-
-  private pop(): number {
-    while (this.deepest >= 0 && this.rows[this.deepest].length === 0) this.deepest--;
-    if (this.deepest < 0) return -1;
-    return this.rows[this.deepest].shift() ?? -1;
+    this.front.push(i);
   }
 
   private fill(i: number): void {
