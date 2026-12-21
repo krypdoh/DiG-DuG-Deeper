@@ -56,7 +56,8 @@ import { HUD } from '../ui/HUD';
 import { CowUfo } from '../entities/CowUfo';
 import { CastScene, DemoScene, type AttractScene } from './Attract';
 
-const HI_KEY = 'digdugdeeper.hiscore';
+const HI_KEY = 'digdugreloaded.hiscore';
+const LEGACY_HI_KEY = 'digdugdeeper.hiscore';
 const COMBO_WINDOW = 150;
 const OVERDRIVE_TICKS = 480;
 const POOKA_SHARDS = [0x9a52f0, 0xd8b8ff, 0xffa030, 0xffffff, 0x6a2ac0];
@@ -167,7 +168,7 @@ export class Game implements GameCtx, SceneState {
     this.renderer = new Renderer(canvas, this.dirt);
     this.fx = this.renderer;
     this.hud = new HUD(hudParent);
-    this.hi = Math.max(Number(localStorage.getItem(HI_KEY) ?? 0) || 0, this.highScores.top);
+    this.hi = Math.max(Number(localStorage.getItem(HI_KEY) ?? localStorage.getItem(LEGACY_HI_KEY) ?? 0) || 0, this.highScores.top);
     this.input.onAnyKey = () => void audio.unlock();
     // The audio module persists mute under this key; it exposes no getter.
     this.hud.setMuted(localStorage.getItem('dd_muted') === '1');

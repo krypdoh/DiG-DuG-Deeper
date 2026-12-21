@@ -1,4 +1,4 @@
-# DiG-DuG DeePeR
+# DiG-DuG ReLoaDeD
 
 A voxel, true-3D reimagining of the classic arcade digger, built with Three.js, Vite and TypeScript. Tunnel through layered dirt, pump up puffballs and fire-breathing drakes, drop rocks on them, and shred through it all to a heavy-guitar soundtrack.
 
