@@ -1,6 +1,7 @@
 import { CELL, COLS, DIRT_TOP_ROW, DOWN, LEFT, RIGHT, ROWS, UP, stratumOfRow, type Dir } from '../core/constants';
 import { Rng } from '../core/rng';
 import type { DirtGrid } from './DirtGrid';
+import type { HoleSpawn } from './Flood';
 
 export type EnemyKind = 'pooka' | 'fygar';
 
@@ -21,7 +22,11 @@ export interface LevelLayout {
   enemies: EnemySpawn[];
   rocks: { x: number; y: number; shape: number }[];
   gems: GemSpawn[];
+  hole: HoleSpawn | null;
 }
+
+/** Rounds before this have no water/magma hole. */
+const FIRST_HOLE_ROUND = 2;
 
 /** Number of boulder models (see RockView). */
 const ROCK_SHAPES = 6;
@@ -117,6 +122,19 @@ export function generateLevel(round: number, dirt: DirtGrid): LevelLayout {
     }
   }
 
+  // One hidden water or magma hole in untouched dirt of the bottom stratum.
+  let hole: HoleSpawn | null = null;
+  if (round >= FIRST_HOLE_ROUND) {
+    const kind = rng.next() < 0.5 ? 'water' : 'magma';
+    for (let attempt = 0; attempt < 400 && !hole; attempt++) {
+      const c = rng.int(0, COLS - 1);
+      const r = rng.int(ROWS - 4, ROWS - 1);
+      if (stratumOfRow(r) !== 3 || blocked[r * COLS + c] || dirt.cellOpen(c, r)) continue;
+      hole = { x: c * CELL, y: r * CELL, kind };
+      blocked[r * COLS + c] = 1;
+    }
+  }
+
   const gems: GemSpawn[] = [];
   const GEM_COUNT = 4;
   const farFromGems = (c: number, r: number): boolean =>
@@ -142,5 +160,5 @@ export function generateLevel(round: number, dirt: DirtGrid): LevelLayout {
     /* keep filling */
   }
 
-  return { enemies, rocks, gems };
+  return { enemies, rocks, gems, hole };
 }

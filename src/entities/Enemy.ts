@@ -243,6 +243,14 @@ export class Enemy extends Entity {
     } else if (this.state === 'inflated' && this.resume !== 'ghost') this.resume = 'flee';
   }
 
+  /** Back to hunting after a drained flood (the lone-enemy escape re-arms itself). */
+  stopFlee(): void {
+    if (!this.fleeing) return;
+    this.fleeing = false;
+    if (this.state === 'flee') this.state = 'roam';
+    if (this.resume === 'flee') this.resume = 'roam';
+  }
+
   update(ctx: GameCtx): void {
     this.savePrev();
     this.animT++;

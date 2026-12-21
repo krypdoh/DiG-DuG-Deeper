@@ -25,7 +25,9 @@ import { audio, type SfxName } from './sound';
 import type { DeathCause, Effects, GameCtx, GameMode } from './types';
 import { biomeForRound } from '../world/Biomes';
 import { DirtGrid } from '../world/DirtGrid';
+import { Flood, type FluidKind, type HoleSpawn } from '../world/Flood';
 import { generateLevel } from '../world/Level';
+import type { EnemyState } from '../entities/Enemy';
 import { Player } from '../entities/Player';
 import { Enemy } from '../entities/Enemy';
 import { Pooka } from '../entities/Pooka';
@@ -82,11 +84,24 @@ const MOON_CLICK_GAP = 1500;
 const COW_UFO_CHANCE = 0.05;
 /** C-C-C must land inside this many ticks from round start (10s at 60Hz). */
 const COW_UFO_WINDOW = 600;
+/** The H secret shows the hidden hole for 3s. */
+const HOLE_REVEAL_TICKS = 180;
+/** How long the flood warning stays up. */
+const FLOOD_MSG_TICKS = 240;
+const FLUID_SHARDS: Record<FluidKind, readonly number[]> = {
+  water: [0x5fe0ff, 0x2a7fff, 0xffffff, 0xaee8ff],
+  magma: [0xff7a1a, 0xffe14a, 0xff3a10, 0xfff0a0],
+};
+/** Full-bodied enemies drown; eyes-only ghosts drift through the dirt above it. */
+const DROWNABLE: ReadonlySet<EnemyState> = new Set<EnemyState>(['roam', 'flee', 'charge', 'fire', 'inflated']);
 
 /** Owns the simulation, the state machine (Title, Ready, Playing, Dying, RoundClear, GameOver) and scoring. */
 export class Game implements GameCtx, SceneState {
   mode: GameMode = 'title';
   readonly dirt = new DirtGrid();
+  readonly flood = new Flood(this.dirt);
+  /** This round's hidden water/magma hole, if any. */
+  hole: HoleSpawn | null = null;
   readonly player = new Player();
   enemies: Enemy[] = [];
   rocks: Rock[] = [];
@@ -150,6 +165,9 @@ export class Game implements GameCtx, SceneState {
   private readonly renderer: Renderer;
   private readonly hud: HUD;
   private attract: AttractScene | null = null;
+  private holeSprung = false;
+  private floodMsgT = 0;
+  private holeRevealT = 0;
   private cowCStreak = 0;
   private cowWindowUntil = -1;
   private cowPlayed = false;
@@ -319,6 +337,7 @@ export class Game implements GameCtx, SceneState {
     this.hitstop = 0;
     this.combo = 0;
     this.attract = scene;
+    this.clearHole();
     const cast = scene.setup(this);
     this.enemies = cast.enemies;
     this.rocks = cast.rocks;
@@ -374,6 +393,19 @@ export class Game implements GameCtx, SceneState {
   private loadRound(): void {
     const layout = generateLevel(this.round, this.dirt);
     this.applyLayout(layout.enemies, layout.rocks, layout.gems);
+    this.hole = layout.hole;
+  }
+
+  private clearHole(): void {
+    this.flood.reset();
+    this.hole = null;
+    this.holeSprung = false;
+    this.floodMsgT = 0;
+    this.holeRevealT = 0;
+  }
+
+  get holeRevealed(): boolean {
+    return this.holeRevealT > 0 && !this.holeSprung;
   }
 
   private applyLayout(
@@ -387,6 +419,7 @@ export class Game implements GameCtx, SceneState {
       e.beginRound(this.round);
     }
     this.rocks = rocks.map((r) => new Rock(r.x, r.y, r.shape));
+    this.clearHole();
     this.buriedGems = gems.map((g) => ({ ...g }));
     this.pickups = [];
     this.renderer.clearEffects();
@@ -490,8 +523,15 @@ export class Game implements GameCtx, SceneState {
   }
 
   private respawn(): void {
+    // A flood drains when the hero is lost; the hole is spent, so the hunt resumes.
+    const drained = this.flood.active;
+    if (drained) {
+      this.flood.reset();
+      this.floodMsgT = 0;
+    }
     for (const e of this.enemies) {
       if (!e.active) continue;
+      if (drained) e.stopFlee();
       e.resetToSpawn();
       e.beginRound(this.round);
     }
@@ -721,6 +761,7 @@ export class Game implements GameCtx, SceneState {
     } else this.lastFygarHuntT = 0;
     for (const r of this.rocks) r.update(this);
     this.revealGems();
+    this.tickHole();
 
     if (p.state === 'alive') {
       for (const e of this.enemies) {
@@ -1060,6 +1101,47 @@ export class Game implements GameCtx, SceneState {
     this.cowUfo.update();
   }
 
+  /** Hidden hole: H reveals it, opening its cell springs the flood, and the flood drowns whoever it covers. */
+  private tickHole(): void {
+    if (this.holeRevealT > 0) this.holeRevealT--;
+    if (this.floodMsgT > 0) this.floodMsgT--;
+    const hole = this.hole;
+    if (!hole) return;
+    if (!this.holeSprung) {
+      if (this.input.pressedCodes.includes('KeyH')) this.holeRevealT = HOLE_REVEAL_TICKS;
+      if (this.dirt.pointOpen(hole.x + CELL / 2, hole.y + CELL / 2)) this.springHole(hole);
+      return;
+    }
+    const flood = this.flood;
+    flood.update();
+    if (!flood.active) return;
+    const p = this.player;
+    if (p.state === 'alive' && flood.submerged(p.x, p.y)) this.killPlayer(flood.kind);
+    for (const e of this.enemies) {
+      if (!DROWNABLE.has(e.state) || !flood.submerged(e.x, e.y)) continue;
+      e.state = 'dead';
+      this.fx.shards(e.cx, e.cy, FLUID_SHARDS[flood.kind], 30, 1);
+    }
+  }
+
+  private springHole(hole: HoleSpawn): void {
+    this.holeSprung = true;
+    this.holeRevealT = 0;
+    this.flood.start(hole.kind, hole.x, hole.y);
+    this.floodMsgT = FLOOD_MSG_TICKS;
+    for (const e of this.enemies) if (e.active) e.startFlee(this);
+    this.fx.shards(hole.x + CELL / 2, hole.y + CELL / 2, FLUID_SHARDS[hole.kind], 40, 1.4);
+    this.fx.shake(0.3);
+    audio.sfx('rockCrush');
+  }
+
+  /** DEV: open this round's hidden hole under its cell so the flood starts now. */
+  debugSpringHole(kind?: FluidKind): void {
+    if (!this.hole) return;
+    if (kind) this.hole.kind = kind;
+    this.dirt.carveBox(this.hole.x, this.hole.y);
+  }
+
   /** Uncover buried gems whose cell is now open from digging or a falling rock. */
   private revealGems(): void {
     if (!this.buriedGems.length) return;
@@ -1195,6 +1277,11 @@ export class Game implements GameCtx, SceneState {
         break;
       case 'playing':
       case 'bonus':
+        if (!this.paused && this.floodMsgT > 0) {
+          const magma = this.flood.kind === 'magma';
+          hud.message(magma ? "YOU'VE HIT MAGMA!" : "YOU'VE HIT WATER!", 'GET TO THE SURFACE!', magma ? '#ff7a1a' : '#5fe0ff');
+          break;
+        }
         hud.message(this.paused ? 'PAUSED' : null, this.paused ? (this.input.padConnected ? 'START TO RESUME' : 'P TO RESUME') : null);
         break;
       case 'roundClear':

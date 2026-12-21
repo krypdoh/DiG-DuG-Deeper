@@ -17,6 +17,8 @@ import { EnemyView, HeroView, PickupView, PumpView, RockView, type View } from '
 import { CowUfoView } from './CowUfoView';
 import type { CowUfo } from '../entities/CowUfo';
 import { DigDugConstellation } from './Constellation';
+import { FloodView } from './FloodView';
+import type { Flood, HoleSpawn } from '../world/Flood';
 
 export interface SceneState {
   readonly mode: GameMode;
@@ -29,6 +31,10 @@ export interface SceneState {
   readonly rocks: readonly Rock[];
   readonly pickups: readonly Pickup[];
   readonly cowUfo: CowUfo;
+  readonly flood: Flood;
+  readonly hole: HoleSpawn | null;
+  /** Show the hidden hole's marker (H secret). */
+  readonly holeRevealed: boolean;
 }
 
 const TILT = THREE.MathUtils.degToRad(17);
@@ -80,6 +86,7 @@ export class Renderer implements Effects {
   private shootVX = 0;
   private shootVY = 0;
   private readonly constellation = new DigDugConstellation();
+  private readonly floodView = new FloodView();
 
   constructor(canvas: HTMLCanvasElement, dirt: DirtGrid) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -112,7 +119,7 @@ export class Renderer implements Effects {
     this.scene.add(rim);
 
     this.dirtView = new DirtRenderer(dirt);
-    this.scene.add(this.dirtView.group);
+    this.scene.add(this.dirtView.group, this.floodView.group);
     this.scene.add(this.particles.mesh, this.popups.group, this.labels.group, this.hero.root, this.pump.root, this.flowers, this.logo, this.cowUfoView.root);
 
     this.stars = this.buildSky();
@@ -446,6 +453,7 @@ export class Renderer implements Effects {
     const tick = s.tick;
     this.syncBiome(s.round);
     this.dirtView.sync(s.round);
+    this.floodView.sync(s.flood, s.hole, s.holeRevealed, this.frame);
     this.syncFlowers(s.round);
     this.syncShootingStar(s);
 
