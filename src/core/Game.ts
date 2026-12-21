@@ -438,6 +438,7 @@ export class Game implements GameCtx, SceneState {
     if (result === 'perfect' && this.bonusLayout) {
       this.award(this.bonusLayout.spec.perfectBonus, this.player.cx, this.player.cy - 12, 0xffe14a);
       this.fx.popup(this.player.cx, this.player.cy - 24, 'PERFECT!', 0xff3cc8);
+      this.renderer.playDigDugConstellation();
     }
     this.setMode('bonusEnd');
     audio.playMusic('roundClear');
@@ -937,6 +938,34 @@ export class Game implements GameCtx, SceneState {
   /** DEV: start the cow/UFO gag immediately if this is a normal round. */
   debugForceCowUfo(): void {
     this.beginCowUfo();
+  }
+
+  /** DEV: jump to a numbered round without changing score. */
+  debugJumpRound(round: number): void {
+    this.round = Math.max(1, Math.floor(round));
+    this.clearBonus();
+    this.startRound();
+  }
+
+  /** DEV: resolve the current (or a forced) bonus with the given result. */
+  debugFinishBonus(result: 'perfect' | 'clear' | 'miss' = 'perfect'): void {
+    if (!this.bonusKind) this.debugStartBonus();
+    if (this.mode === 'bonusReady') this.beginPlay();
+    this.finishBonus(result);
+  }
+
+  debugScore(): number {
+    return this.score;
+  }
+
+  debugConstellationPhase(): 'idle' | 'gather' | 'hold' | 'scatter' {
+    return this.renderer.constellationPhase();
+  }
+
+  /** DEV: open the last-row middle so the graffiti can be checked in a tunnel. */
+  debugOpenLastRowMiddle(): void {
+    this.dirt.carveBox(6 * CELL, 17 * CELL);
+    this.dirt.carveBox(7 * CELL, 17 * CELL);
   }
 
   /** Arm the 5% roll and the 10s C-C-C window for a normal round start. */

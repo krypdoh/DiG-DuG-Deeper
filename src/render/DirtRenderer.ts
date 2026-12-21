@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { CELL, COLS, DIRT_TOP_ROW, ROWS, SUB } from '../core/constants';
 import { biomeForRound } from '../world/Biomes';
 import { DirtGrid, SH, SW } from '../world/DirtGrid';
+import {
+  krypdohVisible,
+  loadKrypdohLogo,
+  paintKrypdoh,
+  revealGraffitiInTunnels,
+  type GraffitiPaint,
+} from './KrypdohGraffiti';
 import { shade, unitBox } from './VoxelModel';
 
 /** One full-depth voxel per block keeps the instance count down at 1px resolution. */
@@ -30,7 +37,8 @@ function hash(a: number, b: number, c: number): number {
 
 /**
  * The dirt as a wall of small voxels (3 deep). Carved blocks collapse their
- * instances to zero scale; a dark stratum-tinted back wall shows through tunnels.
+ * instances to zero scale; a 70% faded copy of the same layer pixels shows
+ * through tunnels, with the night sky visible behind.
  */
 export class DirtRenderer {
   readonly group = new THREE.Group();
@@ -38,7 +46,12 @@ export class DirtRenderer {
   private readonly back: THREE.Mesh;
   private readonly backTex: THREE.CanvasTexture;
   private readonly backCanvas: HTMLCanvasElement;
+  private readonly graffiti: THREE.Mesh;
+  private readonly graffitiTex: THREE.CanvasTexture;
+  private readonly graffitiCanvas: HTMLCanvasElement;
   private version = -1;
+  private graffitiPaint: GraffitiPaint | null = null;
+  private graffitiRound = 1;
   private readonly m = new THREE.Matrix4();
   private readonly zero = new THREE.Matrix4().makeScale(0, 0, 0);
   private stratumOfSub = new Uint8Array(SW * SH);
@@ -62,11 +75,32 @@ export class DirtRenderer {
     this.backTex.colorSpace = THREE.SRGBColorSpace;
     this.back = new THREE.Mesh(
       new THREE.PlaneGeometry(COLS, ROWS - DIRT_TOP_ROW),
-      new THREE.MeshLambertMaterial({ map: this.backTex }),
+      new THREE.MeshLambertMaterial({ map: this.backTex, transparent: true, opacity: 0.3, depthWrite: false }),
     );
     this.back.position.set(0, -DIRT_TOP_ROW / 2, -DEPTH / 2 - 0.01);
     this.back.receiveShadow = true;
     this.group.add(this.back);
+
+    this.graffitiCanvas = document.createElement('canvas');
+    this.graffitiCanvas.width = SW;
+    this.graffitiCanvas.height = DIRT_SH;
+    this.graffitiTex = new THREE.CanvasTexture(this.graffitiCanvas);
+    this.graffitiTex.magFilter = THREE.NearestFilter;
+    this.graffitiTex.minFilter = THREE.NearestFilter;
+    this.graffitiTex.colorSpace = THREE.SRGBColorSpace;
+    this.graffiti = new THREE.Mesh(
+      new THREE.PlaneGeometry(COLS, ROWS - DIRT_TOP_ROW),
+      new THREE.MeshBasicMaterial({
+        map: this.graffitiTex,
+        transparent: true,
+        opacity: 1,
+        depthWrite: false,
+      }),
+    );
+    this.graffiti.position.set(0, -DIRT_TOP_ROW / 2, -DEPTH / 2 - 0.004);
+    this.graffiti.visible = false;
+    this.group.add(this.graffiti);
+    void loadKrypdohLogo().then(() => this.paintGraffiti(this.graffitiRound));
 
     // Bedrock lip under the field.
     this.bedrock = new THREE.Mesh(
@@ -116,17 +150,40 @@ export class DirtRenderer {
           const lc = l === LAYERS - 1 ? c : shade(c, 0.82 + hash(sx, sy, l) * 0.12);
           this.mesh.setColorAt(i, col.setHex(lc));
         }
-        const b = shade(base, 0.22 + r * 0.05);
-        ctx.fillStyle = `#${b.toString(16).padStart(6, '0')}`;
+        ctx.fillStyle = `#${c.toString(16).padStart(6, '0')}`;
         ctx.fillRect(sx, dy, 1, 1);
       }
     }
+    this.paintGraffiti(round);
     this.backTex.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     for (let sy = TOP_SY; sy < SH; sy++) for (let sx = 0; sx < SW; sx++) this.updateBlock(sx, sy);
     this.mesh.instanceMatrix.needsUpdate = true;
     this.dirt.dirty.length = 0;
     this.version = this.dirt.version;
+  }
+
+  /** Last-row KRYPDOH tag: hidden on closed dirt, visible only in dug tunnels. */
+  private paintGraffiti(round: number): void {
+    this.graffitiRound = round;
+    const gctx = this.graffitiCanvas.getContext('2d')!;
+    gctx.clearRect(0, 0, SW, DIRT_SH);
+    const show = krypdohVisible(round);
+    this.graffiti.visible = show;
+    if (!show) {
+      this.graffitiPaint = null;
+      this.graffitiTex.needsUpdate = true;
+      return;
+    }
+    const dirtPixels = this.backCanvas.getContext('2d')!.getImageData(0, 0, SW, DIRT_SH).data;
+    this.graffitiPaint = paintKrypdoh(this.graffitiCanvas, DIRT_SH, round, dirtPixels);
+    this.revealGraffiti();
+  }
+
+  private revealGraffiti(): void {
+    if (!this.graffitiPaint) return;
+    revealGraffitiInTunnels(this.graffitiCanvas, this.graffitiPaint, DIRT_SH, this.dirt.open, TOP_SY);
+    this.graffitiTex.needsUpdate = true;
   }
 
   private index(sx: number, sy: number, l: number): number {
@@ -191,5 +248,6 @@ export class DirtRenderer {
     }
     this.dirt.dirty.length = 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.revealGraffiti();
   }
 }

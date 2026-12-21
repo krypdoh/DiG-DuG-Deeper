@@ -16,6 +16,7 @@ import { FLOWER_BIG, FLOWER_SMALL } from './models/sprites';
 import { EnemyView, HeroView, PickupView, PumpView, RockView, type View } from './Views';
 import { CowUfoView } from './CowUfoView';
 import type { CowUfo } from '../entities/CowUfo';
+import { DigDugConstellation } from './Constellation';
 
 export interface SceneState {
   readonly mode: GameMode;
@@ -77,6 +78,7 @@ export class Renderer implements Effects {
   private shootY = 0;
   private shootVX = 0;
   private shootVY = 0;
+  private readonly constellation = new DigDugConstellation();
 
   constructor(canvas: HTMLCanvasElement, dirt: DirtGrid) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -118,6 +120,7 @@ export class Renderer implements Effects {
     this.shootHead.visible = false;
     this.shootHead.frustumCulled = false;
     this.scene.add(this.shootHead);
+    this.scene.add(this.constellation.group);
     for (let i = 0; i < 5; i++) {
       const bit = new THREE.Mesh(
         unitBox,
@@ -348,10 +351,20 @@ export class Renderer implements Effects {
     this.shakeAmt = Math.max(this.shakeAmt, amount);
   }
 
+  /** Stars form a tiny Dig Dug, hold, then scatter. No score or gameplay effect. */
+  playDigDugConstellation(): void {
+    this.constellation.play();
+  }
+
+  constellationPhase(): 'idle' | 'gather' | 'hold' | 'scatter' {
+    return this.constellation.phase;
+  }
+
   /** Per-simulation-tick effect updates. */
   tick(): void {
     this.particles.update();
     this.popups.update();
+    this.constellation.tick();
     this.shakeAmt *= 0.86;
     if (this.shakeAmt < 0.002) this.shakeAmt = 0;
   }
@@ -455,6 +468,7 @@ export class Renderer implements Effects {
     });
     this.stars.instanceMatrix.needsUpdate = true;
     this.drawShootingStar();
+    this.constellation.draw(this.frame);
     this.flowers.children.forEach((f) => {
       f.rotation.z = Math.sin(this.frame * 0.04 + (f.userData.phase as number)) * 0.08;
     });
