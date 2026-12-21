@@ -16,7 +16,7 @@ const DEFAULTS: ScoreEntry[] = [
   { name: 'KHC', score: 4500, round: 3 },
   { name: 'HRH', score: 4000, round: 3 },
   { name: 'DOH', score: 3000, round: 2 },
-  { name: 'PRL' score: 2500, round: 2 },
+  { name: 'PRL',score: 2500, round: 2 },
   { name: 'JAM', score: 2000, round: 2 },
   { name: 'TEN', score: 1500, round: 1 },
 ];
