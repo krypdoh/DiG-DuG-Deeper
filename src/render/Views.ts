@@ -302,26 +302,42 @@ const SHAPES: RockShape[] = [
   { p: 3.8, ax: 8, ay: 5.6, bump: 0.05, phase: 5.6, crack: [11, 10, -1] },
 ];
 
+function rockHash(a: number, b: number, c: number): number {
+  let h = (a * 374761393 + b * 668265263 + c * 1274126177) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Lower half of the rock is this boxy, so it rests on a flat base. */
+const ROCK_BASE_P = 6;
+
 function rockVoxels(shape: number): Voxel[] {
   const out: Voxel[] = [];
-  const cols = [0x8f857c, 0x7a7068, 0xa49a90, 0x655d57];
+  const tones = [0x8a8178, 0x7e756d, 0x958b81];
   const s = SHAPES[((shape % ROCK_SHAPES) + ROCK_SHAPES) % ROCK_SHAPES];
   const [kx, ky, kd] = s.crack;
+  const cy = 15.5 - s.ay;
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) {
       for (let z = -4; z <= 4; z++) {
         // y grows downward: 0 is the crown, 15 is the cell floor.
         const down = y / 15;
-        const ax = s.ax * (0.78 + 0.26 * down);
+        const ax = s.ax * (0.8 + 0.22 * down);
         const nx = Math.abs((x - 7.5) / ax);
         // Shorter rocks sit on the cell floor rather than floating mid-cell.
-        const ny = Math.abs((y - (15.5 - s.ay)) / s.ay);
+        const ny = (y - cy) / s.ay;
         const nz = Math.abs(z / (3.6 + 0.7 * down));
-        const bump =
-          Math.sin(x * 1.7 + y * 0.9 + s.phase) * s.bump + Math.cos(y * 1.3 - z + s.phase * 0.7) * s.bump * 0.7;
-        if (nx ** s.p + ny ** s.p + nz ** 2 > 1 + bump) continue;
-        let c = cols[(x * 7 + y * 13 + (z + 4) * 3) % 4];
-        if (y < ky - 2 && (x + y) % 3 === 0) c = 0xbcb2a6;
+        const vertical = ny < 0 ? (-ny) ** s.p : ny ** ROCK_BASE_P;
+        const across = nx ** (ny < 0 ? s.p : ROCK_BASE_P);
+        // Chunky facets rather than smooth ripples; none near the base so it stays flat.
+        const lump = ny > 0.5 ? 0 : (rockHash(Math.floor(x / 3), Math.floor(y / 3), shape * 7 + (z > 0 ? 1 : 0)) - 0.5) * s.bump * 2.4;
+        if (across + vertical + nz ** 2 > 1 + lump) continue;
+        const patch = rockHash(Math.floor((x + shape * 2) / 4), Math.floor(y / 3), Math.floor((z + 4) / 3) + shape * 13);
+        let c = tones[Math.floor(patch * tones.length)];
+        const grain = rockHash(x, y, z + shape * 31);
+        if (grain > 0.93) c = 0x645c56;
+        else if (grain < 0.04) c = 0xa9a095;
+        if (y >= 14) c = 0x645c56;
         if ((x === kx && y >= ky && y < ky + 4) || (y === ky + 3 && (x - kx) * kd > 0 && (x - kx) * kd < 5)) c = 0x4a433e;
         out.push({ x, y, z, c });
       }
