@@ -19,9 +19,16 @@ export class AudioEngine {
   private noise: AudioBuffer | null = null;
   private muted: boolean;
   private readonly masterLevel = 0.8;
+  /** Mix levels at full volume; the player's volume settings scale these. */
+  private readonly musicLevel = 0.4;
+  private readonly sfxLevel = 1.0;
+  private musicVol: number;
+  private sfxVol: number;
 
-  constructor(muted: boolean) {
+  constructor(muted: boolean, musicVol = 1, sfxVol = 1) {
     this.muted = muted;
+    this.musicVol = musicVol;
+    this.sfxVol = sfxVol;
   }
 
   get ready(): boolean {
@@ -59,11 +66,11 @@ export class AudioEngine {
     master.connect(comp);
 
     const musicBus = ctx.createGain();
-    musicBus.gain.value = 0.4;
+    musicBus.gain.value = this.musicLevel * this.musicVol;
     musicBus.connect(master);
 
     const sfxBus = ctx.createGain();
-    sfxBus.gain.value = 1.0;
+    sfxBus.gain.value = this.sfxLevel * this.sfxVol;
     sfxBus.connect(master);
 
     this.ctx = ctx;
@@ -101,6 +108,21 @@ export class AudioEngine {
     const g = this.master.gain;
     g.cancelScheduledValues(ctx.currentTime);
     g.setTargetAtTime(m ? 0 : this.masterLevel, ctx.currentTime, 0.02);
+  }
+
+  /** Player volume for music and effects, each 0..1. */
+  setVolumes(music: number, sfx: number): void {
+    this.musicVol = music;
+    this.sfxVol = sfx;
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus || !this.sfxBus) return;
+    for (const [bus, level] of [
+      [this.musicBus, this.musicLevel * music],
+      [this.sfxBus, this.sfxLevel * sfx],
+    ] as const) {
+      bus.gain.cancelScheduledValues(ctx.currentTime);
+      bus.gain.setTargetAtTime(level, ctx.currentTime, 0.02);
+    }
   }
 
   /** 2 seconds of cached white noise. */

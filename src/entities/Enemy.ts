@@ -568,6 +568,12 @@ export class Enemy extends Entity {
 
   /** Hunt Dig Dug's tile, or a nearby mouth that leads to him. */
   private aimHunt(ctx: GameCtx): void {
+    // Quarry eyes never surface, so they float straight onto the hero and trail him.
+    if (this.stayGhost) {
+      this.gtx = ctx.player.x;
+      this.gty = ctx.player.y;
+      return;
+    }
     // After crossing dirt, commit into a tunnel the ghost is already touching
     // instead of sliding past the mouth. Ignore the cave it just left.
     if (this.seenDirt) {

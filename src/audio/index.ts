@@ -25,17 +25,42 @@ function writeMuted(m: boolean): void {
   }
 }
 
+const VOLUME_KEY = 'dd_volume';
+
+function readVolumes(): { music: number; sfx: number } {
+  const v = { music: 1, sfx: 1 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(VOLUME_KEY) ?? '{}') as Partial<typeof v>;
+    for (const k of ['music', 'sfx'] as const) {
+      const n = saved[k];
+      if (typeof n === 'number' && n >= 0 && n <= 1) v[k] = n;
+    }
+  } catch {
+    /* corrupt or unavailable: full volume */
+  }
+  return v;
+}
+
+function writeVolumes(v: { music: number; sfx: number }): void {
+  try {
+    localStorage.setItem(VOLUME_KEY, JSON.stringify(v));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export class AudioManager {
   private engine: AudioEngine;
   private music: Music;
   private fx: Sfx;
   private muted: boolean;
+  private readonly volumes = readVolumes();
   /** Looping track requested before the context was running. */
   private pending: MusicTrack | null = null;
 
   constructor() {
     this.muted = readMuted();
-    this.engine = new AudioEngine(this.muted);
+    this.engine = new AudioEngine(this.muted, this.volumes.music, this.volumes.sfx);
     this.music = new Music(this.engine);
     this.fx = new Sfx(this.engine);
     this.installGestureUnlock();
@@ -103,6 +128,31 @@ export class AudioManager {
   toggleMute(): boolean {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  get isMuted(): boolean {
+    return this.muted;
+  }
+
+  /** Music volume, 0..1. */
+  get musicVolume(): number {
+    return this.volumes.music;
+  }
+
+  /** Sound effects volume, 0..1. */
+  get sfxVolume(): number {
+    return this.volumes.sfx;
+  }
+
+  setVolumes(music: number, sfx: number): void {
+    this.volumes.music = Math.min(1, Math.max(0, music));
+    this.volumes.sfx = Math.min(1, Math.max(0, sfx));
+    writeVolumes(this.volumes);
+    try {
+      this.engine.setVolumes(this.volumes.music, this.volumes.sfx);
+    } catch {
+      /* never throw */
+    }
   }
 
   /** Any first click/key/touch unlocks audio, in case the game forgets to. */

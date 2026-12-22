@@ -1,4 +1,4 @@
-import { CELL, COLS, DIRT_TOP_ROW, LEFT, RIGHT, ROWS, UP, stratumOfRow, type Dir } from '../core/constants';
+import { CELL, COLS, DIRT_TOP_ROW, LEFT, RIGHT, ROWS, stratumOfRow, type Dir } from '../core/constants';
 import { Rng } from '../core/rng';
 import { biomeForRound } from './Biomes';
 import type { DirtGrid } from './DirtGrid';
@@ -27,6 +27,14 @@ export interface BonusSpec {
   /** Play length in ticks (60 Hz). */
   duration: number;
   perfectBonus: number;
+  /** Two-line how-to shown on the intro card instead of the title. */
+  hint?: [string, string];
+}
+
+/** Boulders that grow back over their dirt plugs after they drop. */
+export interface QuarryPlan {
+  spots: { x: number; y: number; shape: number }[];
+  respawn: number;
 }
 
 export interface HarvestPlan {
@@ -61,6 +69,7 @@ export interface BonusLayout {
   fragile: boolean;
   harvest: HarvestPlan | null;
   concert: ConcertPlan | null;
+  quarry?: QuarryPlan;
   waves: EnemySpawn[][];
 }
 
@@ -68,7 +77,13 @@ const SPECS: Record<BonusKind, Omit<BonusSpec, 'kind'>> = {
   harvest: { title: 'HARVEST FLIGHT', objective: 'PUMP THE VEGGIES', duration: 28 * 60, perfectBonus: 1500 },
   gemRush: { title: 'GEM RUSH', objective: 'DIG UP THE GEMS', duration: 30 * 60, perfectBonus: 2000 },
   rockConcert: { title: 'ROCK CONCERT', objective: 'CRUSH WITH ROCKS', duration: 32 * 60, perfectBonus: 2500 },
-  ghostQuarry: { title: 'GHOST QUARRY', objective: 'DROP ROCKS ON EYES', duration: 30 * 60, perfectBonus: 2500 },
+  ghostQuarry: {
+    title: 'GHOST QUARRY',
+    objective: 'HOLD A ROCK, STEP OFF',
+    duration: 45 * 60,
+    perfectBonus: 2500,
+    hint: ['DIG UNDER A ROCK', 'STEP OFF WHEN EYES GATHER'],
+  },
   fygarGallery: { title: 'FYGAR GALLERY', objective: 'PUMP FYGARS SIDEWAYS', duration: 32 * 60, perfectBonus: 2500 },
   caveIn: { title: 'CAVE-IN CLIMB', objective: 'CLIMB TO THE SURFACE', duration: 35 * 60, perfectBonus: 3000 },
   overdrive: { title: 'OVERDRIVE ENCORE', objective: 'CLEAR EVERY WAVE', duration: 30 * 60, perfectBonus: 3000 },
@@ -264,40 +279,39 @@ function rockConcertLayout(round: number, dirt: DirtGrid): BonusLayout {
 }
 
 function ghostQuarryLayout(round: number, dirt: DirtGrid): BonusLayout {
+  // One gallery with a boulder over each dirt plug. Eyes home in on the hero and
+  // only a falling rock can stop them, so he holds a rock up from its plug until
+  // they pile onto him, then walks on and lets it drop behind him.
   dirt.reset();
-  carveShaft(dirt, 1, 15);
-  dirt.carveRun(2, 6, 11, 6);
-  dirt.carveRun(2, 10, 11, 10);
-  dirt.carveRun(2, 14, 11, 14);
-  const rocks: BonusLayout['rocks'] = [
-    { x: 3 * CELL, y: 4 * CELL, shape: 0 },
-    { x: 8 * CELL, y: 4 * CELL, shape: 1 },
-    { x: 4 * CELL, y: 8 * CELL, shape: 2 },
-    { x: 10 * CELL, y: 8 * CELL, shape: 3 },
-    { x: 3 * CELL, y: 12 * CELL, shape: 4 },
-    { x: 9 * CELL, y: 12 * CELL, shape: 5 },
-  ];
-  for (const r of rocks) dirt.carveBox(r.x, r.y + CELL);
+  const lane = 13;
+  dirt.carveRun(0, lane, COLS - 1, lane);
+  const spots = [1, 3, 5, 8, 10, 12].map((c, i) => ({
+    x: c * CELL,
+    y: (lane - 1) * CELL,
+    shape: (round + i) % ROCK_SHAPES_N,
+  }));
+  for (const s of spots) dirt.fillBox(s.x, s.y + CELL);
   const enemies: EnemySpawn[] = [
-    { kind: 'pooka', x: 2 * CELL, y: 5 * CELL, dir: RIGHT },
-    { kind: 'fygar', x: 11 * CELL, y: 7 * CELL, dir: LEFT },
-    { kind: 'pooka', x: 1 * CELL, y: 9 * CELL, dir: RIGHT },
-    { kind: 'pooka', x: 12 * CELL, y: 11 * CELL, dir: LEFT },
-    { kind: 'fygar', x: 4 * CELL, y: 13 * CELL, dir: UP },
+    { kind: 'pooka', x: 1 * CELL, y: 4 * CELL, dir: RIGHT },
+    { kind: 'fygar', x: 12 * CELL, y: 5 * CELL, dir: LEFT },
+    { kind: 'pooka', x: 7 * CELL, y: 3 * CELL, dir: RIGHT },
+    { kind: 'pooka', x: 2 * CELL, y: 17 * CELL, dir: RIGHT },
+    { kind: 'fygar', x: 11 * CELL, y: 17 * CELL, dir: LEFT },
   ];
   return {
     spec: spec('ghostQuarry', round),
     enemies,
-    rocks,
+    rocks: spots.map((s) => ({ ...s })),
     gems: [],
     spawnX: SHAFT_COL * CELL,
-    spawnY: 15 * CELL,
+    spawnY: lane * CELL,
     startGhosts: true,
     startOverdrive: false,
     caveIn: false,
     fragile: false,
     harvest: null,
     concert: null,
+    quarry: { spots, respawn: 90 },
     waves: [],
   };
 }

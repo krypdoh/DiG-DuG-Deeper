@@ -64,7 +64,6 @@ export class HUD {
   private readonly combo: PixelLabel;
   private readonly odWrap: HTMLDivElement;
   private readonly odBar: HTMLDivElement;
-  private readonly mute: PixelLabel;
   private readonly cheats: PixelLabel;
   private readonly msg1: PixelLabel;
   private readonly msg2: PixelLabel;
@@ -110,8 +109,7 @@ export class HUD {
     new PixelLabel(this.odWrap, PINK, 2).set('OVERDRIVE');
     const track = div(this.odWrap, 'od-track');
     this.odBar = div(track, 'od-bar');
-    this.mute = new PixelLabel(right, '#8890a8', 2, 'gap');
-    this.cheats = new PixelLabel(right, PINK, 2);
+    this.cheats = new PixelLabel(right, PINK, 2, 'gap');
     this.cheats.set('CHEATS ON');
     this.setCheats(false);
 
@@ -138,12 +136,12 @@ export class HUD {
     this.pressStart.set('PRESS ENTER');
     const help = div(this.title, 'help');
     const lines: [string, string][] = [
-      ['ARROWS/WASD', 'MOVE + DIG'],
-      ['SPACE/CTRL', 'PUMP'],
-      ['P/ESC', 'PAUSE'],
+      ['↑↓←→ / WASD', 'MOVE + DIG'],
+      ['SPACE / CTRL', 'PUMP'],
+      ['P / ESC', 'PAUSE'],
       ['M', 'MUTE'],
       ['C', 'CRT'],
-      ['O/PAD Y', 'OPTIONS'],
+      ['O / PAD Y', 'OPTIONS'],
       ['PAD', 'STICK MOVE  A PUMP  START'],
     ];
     for (const [k, v] of lines) {
@@ -170,7 +168,7 @@ export class HUD {
     for (let i = 0; i < 3; i++) this.entryLetters.push(new PixelLabel(letters, WHITE, 10, 'entry-letter'));
     this.entryHint = new PixelLabel(this.entry, '#8890a8', 2);
     const hint2 = new PixelLabel(this.entry, '#8890a8', 2);
-    hint2.set('ARROWS: CHANGE/MOVE  BACKSPACE: BACK');
+    hint2.set('↑↓←→: CHANGE/MOVE  BACKSPACE: BACK');
     this.showScores(null);
     this.showEntry(null);
 
@@ -204,9 +202,6 @@ export class HUD {
   setOverdrive(frac: number): void {
     this.odWrap.style.visibility = frac > 0 ? 'visible' : 'hidden';
     this.odBar.style.width = `${Math.round(frac * 100)}%`;
-  }
-  setMuted(m: boolean): void {
-    this.mute.set(m ? 'SOUND OFF (M)' : 'SOUND ON (M)');
   }
   setCheats(on: boolean): void {
     this.cheats.el.style.display = on ? 'block' : 'none';

@@ -21,7 +21,7 @@ import type { Input } from './Input';
 import { HighScores } from './HighScores';
 import { CHEAT_LABELS, anyCheat, loadCheats, saveCheats, type CheatName } from './Cheats';
 import { SETTING_LABELS, loadSettings, saveSettings, type SettingName } from './Settings';
-import { ToggleMenu } from '../ui/ToggleMenu';
+import { LEVEL_MAX, ToggleMenu } from '../ui/ToggleMenu';
 import { audio, type SfxName } from './sound';
 import type { DeathCause, Effects, GameCtx, GameMode } from './types';
 import { biomeForRound } from '../world/Biomes';
@@ -89,6 +89,9 @@ const COW_UFO_WINDOW = 600;
 const HOLE_REVEAL_TICKS = 180;
 /** How long the flood warning stays up. */
 const FLOOD_MSG_TICKS = 240;
+/** Bonus intro card, then the how-to card for bonuses that carry a hint. */
+const BONUS_CARD_TICKS = 100;
+const BONUS_HINT_TICKS = 180;
 /** Enemies one rock must crush to set off fireworks. */
 const FIREWORK_CRUSH = 3;
 /** F-F-F secret: presses in a row, each within this many ticks of the last. */
@@ -154,6 +157,8 @@ export class Game implements GameCtx, SceneState {
   private harvestWait = 0;
   private harvestGoldLeft = false;
   private caveFront = 0;
+  private quarryRocks: (Rock | null)[] = [];
+  private quarryWait: number[] = [];
   private waveIndex = 0;
   private waveWait = 0;
   private fragileMarks: { c: number; r: number; at: number }[] = [];
@@ -201,26 +206,45 @@ export class Game implements GameCtx, SceneState {
     this.input.onAnyKey = () => void audio.unlock();
     this.input.onPadChange = (connected) => this.hud.setPadMode(connected);
     this.hud.setPadMode(this.input.padConnected);
-    // The audio module persists mute under this key; it exposes no getter.
-    this.hud.setMuted(localStorage.getItem('dd_muted') === '1');
-    const cheatNames = Object.keys(CHEAT_LABELS) as CheatName[];
     this.cheatMenu = new ToggleMenu(
       hudParent,
       'CHEAT MENU',
       '#ff3cc8',
       'cheats',
-      cheatNames.map((n) => ({ label: CHEAT_LABELS[n], get: () => this.cheats[n] })),
-      (i) => this.toggleCheat(cheatNames[i]),
+      (Object.keys(CHEAT_LABELS) as CheatName[]).map((n) => ({
+        label: CHEAT_LABELS[n],
+        get: () => this.cheats[n],
+        toggle: () => this.toggleCheat(n),
+      })),
       () => this.cheatMenu.setOpen(false),
     );
-    const settingNames = Object.keys(SETTING_LABELS) as SettingName[];
+    const toLevel = (v: number): number => Math.round(v * LEVEL_MAX);
     this.optionsMenu = new ToggleMenu(
       hudParent,
       'OPTIONS',
       '#5fe0ff',
       'options',
-      settingNames.map((n) => ({ label: SETTING_LABELS[n], get: () => this.settings[n] })),
-      (i) => this.toggleSetting(settingNames[i]),
+      [
+        { label: 'SOUND', get: () => !audio.isMuted, toggle: () => audio.toggleMute() },
+        {
+          label: 'MUSIC',
+          level: () => toLevel(audio.musicVolume),
+          set: (v) => audio.setVolumes(v / LEVEL_MAX, audio.sfxVolume),
+        },
+        {
+          label: 'SOUND FX',
+          level: () => toLevel(audio.sfxVolume),
+          set: (v) => {
+            audio.setVolumes(audio.musicVolume, v / LEVEL_MAX);
+            audio.sfx('pump');
+          },
+        },
+        ...(Object.keys(SETTING_LABELS) as SettingName[]).map((n) => ({
+          label: SETTING_LABELS[n],
+          get: () => this.settings[n],
+          toggle: () => this.toggleSetting(n),
+        })),
+      ],
       () => this.optionsMenu.setOpen(false),
     );
     // The canvas is swapped when antialiasing changes, so listen above it.
@@ -272,6 +296,8 @@ export class Game implements GameCtx, SceneState {
     const input = this.input;
     if (input.pressed('ArrowUp')) menu.move(-1);
     if (input.pressed('ArrowDown')) menu.move(1);
+    if (input.pressed('ArrowLeft')) menu.adjust(-1);
+    if (input.pressed('ArrowRight')) menu.adjust(1);
     if (input.pressed('Enter') || input.pressed('PadA')) menu.activate();
     if (input.pressed('Escape') || input.pressed('Backspace') || (menu === this.optionsMenu && input.pressed('KeyO'))) {
       menu.setOpen(false);
@@ -508,6 +534,8 @@ export class Game implements GameCtx, SceneState {
     this.harvestWait = 0;
     this.harvestGoldLeft = false;
     this.caveFront = 0;
+    this.quarryRocks = [];
+    this.quarryWait = [];
     this.waveIndex = 0;
     this.waveWait = 0;
     this.fragileMarks = [];
@@ -541,6 +569,8 @@ export class Game implements GameCtx, SceneState {
     this.harvestWait = 40;
     this.harvestGoldLeft = layout.harvest?.gold ?? false;
     this.caveFront = ROWS * CELL + 48;
+    this.quarryRocks = layout.quarry ? this.rocks.slice() : [];
+    this.quarryWait = this.quarryRocks.map(() => 0);
     this.waveIndex = 0;
     this.waveWait = 0;
     this.fragileMarks = [];
@@ -620,7 +650,10 @@ export class Game implements GameCtx, SceneState {
     input.poll();
     // While typing initials, M and C are letters, not shortcuts.
     if (this.mode !== 'enterName') {
-      if (input.pressed('KeyM')) this.hud.setMuted(audio.toggleMute());
+      if (input.pressed('KeyM')) {
+        audio.toggleMute();
+        this.optionsMenu.refresh();
+      }
       if (input.pressed('KeyC')) this.hud.toggleCrt();
     }
 
@@ -776,7 +809,8 @@ export class Game implements GameCtx, SceneState {
     p.savePrev();
     p.walking = false;
     if (this.mode === 'bonusReady') {
-      if (this.modeT >= 100) this.beginPlay();
+      const hinted = !!this.bonusLayout?.spec.hint;
+      if (this.modeT >= (hinted ? BONUS_CARD_TICKS + BONUS_HINT_TICKS : BONUS_CARD_TICKS)) this.beginPlay();
       return;
     }
     if (this.intro) {
@@ -869,6 +903,7 @@ export class Game implements GameCtx, SceneState {
     this.tickFragile();
     this.tickWaves();
     this.tickRockConcert();
+    this.tickQuarry();
 
     if (p.state === 'alive') {
       for (const e of this.enemies) {
@@ -935,6 +970,38 @@ export class Game implements GameCtx, SceneState {
         this.concertEnemyWait = plan.enemyInterval;
       }
     }
+  }
+
+  private tickQuarry(): void {
+    const plan = this.bonusLayout?.quarry;
+    if (!plan) return;
+    this.rocks = this.rocks.filter((r) => r.state !== 'gone');
+    const p = this.player;
+    plan.spots.forEach((s, i) => {
+      const rock = this.quarryRocks[i];
+      if (rock && rock.state !== 'gone') return;
+      if (rock) {
+        this.quarryRocks[i] = null;
+        this.quarryWait[i] = plan.respawn;
+        return;
+      }
+      if (this.quarryWait[i] > 0) {
+        this.quarryWait[i]--;
+        return;
+      }
+      if (Math.abs(p.x - s.x) < CELL + 2 && p.y > s.y - CELL && p.y < s.y + CELL * 2) return;
+      this.dirt.fillBox(s.x, s.y);
+      this.dirt.fillBox(s.x, s.y + CELL);
+      const next = new Rock(s.x, s.y, s.shape);
+      this.rocks.push(next);
+      this.quarryRocks[i] = next;
+      this.fx.shards(s.x + CELL / 2, s.y + CELL / 2, [0x8a7f78, 0x6b625c, 0xa89d94], 14, 0.6);
+    });
+  }
+
+  private quarryCrushed(): number {
+    const total = this.bonusLayout?.enemies.length ?? 0;
+    return total - this.activeEnemyCount();
   }
 
   private dropConcertRock(plan: ConcertPlan): void {
@@ -1334,7 +1401,9 @@ export class Game implements GameCtx, SceneState {
       this.bonusKind && this.bonusLayout && (this.mode === 'bonusReady' || this.mode === 'bonus' || this.mode === 'bonusEnd')
         ? {
             title: this.bonusLayout.spec.title,
-            objective: this.bonusLayout.spec.objective,
+            objective: this.bonusLayout.quarry
+              ? `${this.bonusLayout.spec.objective}  ${this.quarryCrushed()}/${this.bonusLayout.enemies.length}`
+              : this.bonusLayout.spec.objective,
             seconds: Math.ceil(this.bonusLeft / 60),
           }
         : null;
@@ -1363,7 +1432,11 @@ export class Game implements GameCtx, SceneState {
         );
         break;
       case 'bonusReady':
-        hud.message('BONUS!', this.bonusLayout?.spec.title ?? 'BONUS', '#ff3cc8');
+        {
+          const hint = this.bonusLayout?.spec.hint;
+          if (hint && this.modeT >= BONUS_CARD_TICKS) hud.message(hint[0], hint[1], '#ffe14a');
+          else hud.message('BONUS!', this.bonusLayout?.spec.title ?? 'BONUS', '#ff3cc8');
+        }
         break;
       case 'playing':
       case 'bonus':
