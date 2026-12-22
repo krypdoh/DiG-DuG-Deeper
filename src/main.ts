@@ -11,4 +11,5 @@ if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game;
 new Loop(
   () => game.update(),
   (alpha) => game.render(alpha),
+  () => game.settings.cap60,
 ).start();

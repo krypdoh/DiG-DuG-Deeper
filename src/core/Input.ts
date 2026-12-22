@@ -11,7 +11,7 @@ const DIR_KEYS: Record<string, Dir> = {
   KeyS: DOWN,
 };
 const FIRE_KEYS = new Set(['Space', 'ControlLeft', 'ControlRight']);
-const EDGE_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyP', 'Escape', 'KeyM', 'KeyC', 'Backspace']);
+const EDGE_KEYS = new Set(['Enter', 'NumpadEnter', 'KeyP', 'Escape', 'KeyM', 'KeyC', 'KeyO', 'Backspace']);
 /** Arrow presses are also recorded as edges (including key repeat) for menu navigation. */
 const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 /** Arrow key code for each Dir (indexed RIGHT, UP, LEFT, DOWN). */
@@ -21,6 +21,7 @@ const DIR_ARROW = ['ArrowRight', 'ArrowUp', 'ArrowLeft', 'ArrowDown'] as const;
 const PAD_A = 0;
 const PAD_B = 1;
 const PAD_X = 2;
+const PAD_Y = 3;
 const PAD_SELECT = 8;
 const PAD_START = 9;
 const PAD_DPAD: [number, Dir][] = [
@@ -34,6 +35,7 @@ const PAD_FIRE = [PAD_A, PAD_X];
 const PAD_EDGES: [number, string[]][] = [
   [PAD_A, ['PadA']],
   [PAD_B, ['Backspace']],
+  [PAD_Y, ['KeyO']],
   [PAD_SELECT, ['KeyM']],
   [PAD_START, ['Enter', 'KeyP']],
 ];

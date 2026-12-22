@@ -11,12 +11,9 @@ import {
 } from './KrypdohGraffiti';
 import { shade, unitBox } from './VoxelModel';
 
-/** One full-depth voxel per block keeps the instance count down at 1px resolution. */
-const LAYERS = 1;
 const VOX = SUB / CELL;
-/** Slab thickness in world units, split across LAYERS. */
+/** Slab thickness in world units. */
 const DEPTH = 0.75;
-const ZVOX = DEPTH / LAYERS;
 /**
  * Dirt strips this thin (in blocks) between open space above and below are
  * drawn as a shallow front plate: the tilted camera would otherwise show their
@@ -46,13 +43,30 @@ function jag(boundary: number, run: number, axis: number): number {
 }
 
 /**
- * The dirt as a wall of small voxels (3 deep). Carved blocks collapse their
- * instances to zero scale; a 70% faded copy of the same layer pixels shows
- * through tunnels, with the night sky visible behind.
+ * The dirt as a wall of full-depth voxels, one per block. Only blocks whose
+ * sides or top can be seen (tunnel edges, thin strips, the surface and the
+ * field's sides) are real boxes; every other block shows nothing but its front
+ * face, so those are drawn by one flat plate with the same per-block colors.
+ * A 70% faded copy of the layer pixels shows through tunnels, with the night
+ * sky visible behind.
  */
 export class DirtRenderer {
   readonly group = new THREE.Group();
   private readonly mesh: THREE.InstancedMesh;
+  /** Front faces of the interior blocks; alpha 0 wherever a box or tunnel is. */
+  private readonly plate: THREE.Mesh;
+  private readonly plateTex: THREE.DataTexture;
+  private readonly plateData = new Uint8Array(SW * DIRT_SH * 4);
+  private readonly blockColor = new Uint32Array(SW * SH);
+  /** Instance slot drawing each block as a box, or -1. */
+  private readonly slotOf = new Int32Array(SW * SH).fill(-1);
+  private readonly freeSlots: number[] = [];
+  private usedSlots = 0;
+  /** Slot range touched since the last upload (lo > hi when clean). */
+  private dirtyLo = Infinity;
+  private dirtyHi = -1;
+  private plateDirty = false;
+  private readonly col = new THREE.Color();
   private readonly back: THREE.Mesh;
   private readonly backTex: THREE.CanvasTexture;
   private readonly backCanvas: HTMLCanvasElement;
@@ -70,11 +84,28 @@ export class DirtRenderer {
 
   constructor(private readonly dirt: DirtGrid) {
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    this.mesh = new THREE.InstancedMesh(unitBox, mat, SW * DIRT_SH * LAYERS);
+    this.mesh = new THREE.InstancedMesh(unitBox, mat, SW * DIRT_SH);
+    this.mesh.count = 0;
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
+    this.mesh.setColorAt(0, this.col.setHex(0xffffff));
     this.group.add(this.mesh);
+
+    this.plateTex = new THREE.DataTexture(this.plateData, SW, DIRT_SH, THREE.RGBAFormat);
+    this.plateTex.magFilter = THREE.NearestFilter;
+    this.plateTex.minFilter = THREE.NearestFilter;
+    this.plateTex.generateMipmaps = false;
+    this.plateTex.colorSpace = THREE.SRGBColorSpace;
+    // Rays reaching anything behind the plate always cross the boxed tunnel
+    // edges first, so the plate doesn't need to cast shadows itself.
+    this.plate = new THREE.Mesh(
+      new THREE.PlaneGeometry(COLS, ROWS - DIRT_TOP_ROW),
+      new THREE.MeshLambertMaterial({ map: this.plateTex, alphaTest: 0.5 }),
+    );
+    this.plate.position.set(0, -DIRT_TOP_ROW / 2, DEPTH / 2);
+    this.plate.receiveShadow = true;
+    this.group.add(this.plate);
 
     this.backCanvas = document.createElement('canvas');
     this.backCanvas.width = SW;
@@ -139,7 +170,6 @@ export class DirtRenderer {
     const biome = biomeForRound(round);
     this.colors = [...biome.strata];
     (this.bedrock.material as THREE.MeshLambertMaterial).color.setHex(biome.bedrock);
-    const col = new THREE.Color();
     const ctx = this.backCanvas.getContext('2d')!;
     const darkCut = biome.flecks ? 0.88 : 0.955;
     const brightCut = biome.flecks ? 0.08 : 0.03;
@@ -155,22 +185,55 @@ export class DirtRenderer {
         else if (r < brightCut) c = shade(base, brightAmt);
         const dy = sy - TOP_SY;
         if (dy < K || (dy < 2 * K && hash(Math.floor(sx / K), 7, round) > 0.55)) c = shade(biome.grass, 0.9 + r * 0.25);
-        for (let l = 0; l < LAYERS; l++) {
-          const i = this.index(sx, sy, l);
-          const lc = l === LAYERS - 1 ? c : shade(c, 0.82 + hash(sx, sy, l) * 0.12);
-          this.mesh.setColorAt(i, col.setHex(lc));
-        }
+        this.blockColor[sy * SW + sx] = c;
+        const o = this.plateOffset(sx, sy);
+        this.plateData[o] = (c >> 16) & 0xff;
+        this.plateData[o + 1] = (c >> 8) & 0xff;
+        this.plateData[o + 2] = c & 0xff;
         ctx.fillStyle = `#${c.toString(16).padStart(6, '0')}`;
         ctx.fillRect(sx, dy, 1, 1);
       }
     }
     this.paintGraffiti(round);
     this.backTex.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.slotOf.fill(-1);
+    this.freeSlots.length = 0;
+    this.usedSlots = 0;
     for (let sy = TOP_SY; sy < SH; sy++) for (let sx = 0; sx < SW; sx++) this.updateBlock(sx, sy);
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.dirtyLo = 0;
+    this.dirtyHi = this.usedSlots - 1;
+    this.plateDirty = true;
+    this.upload();
     this.dirt.dirty.length = 0;
     this.version = this.dirt.version;
+  }
+
+  /** Byte offset of a block in the plate texture (row 0 is the bottom). */
+  private plateOffset(sx: number, sy: number): number {
+    return ((SH - 1 - sy) * SW + sx) * 4;
+  }
+
+  /** Push changed instance slots and plate pixels to the GPU. */
+  private upload(): void {
+    this.mesh.count = this.usedSlots;
+    if (this.dirtyHi >= this.dirtyLo) {
+      const lo = this.dirtyLo;
+      const n = this.dirtyHi - lo + 1;
+      const mat = this.mesh.instanceMatrix;
+      mat.clearUpdateRanges();
+      mat.addUpdateRange(lo * 16, n * 16);
+      mat.needsUpdate = true;
+      const colors = this.mesh.instanceColor;
+      if (colors) {
+        colors.clearUpdateRanges();
+        colors.addUpdateRange(lo * 3, n * 3);
+        colors.needsUpdate = true;
+      }
+    }
+    this.dirtyLo = Infinity;
+    this.dirtyHi = -1;
+    if (this.plateDirty) this.plateTex.needsUpdate = true;
+    this.plateDirty = false;
   }
 
   /** Last-row KRYPDOH tag: hidden on closed dirt, visible only in dug tunnels. */
@@ -194,10 +257,6 @@ export class DirtRenderer {
     if (!this.graffitiPaint) return;
     revealGraffitiInTunnels(this.graffitiCanvas, this.graffitiPaint, DIRT_SH, this.dirt.open, TOP_SY);
     this.graffitiTex.needsUpdate = true;
-  }
-
-  private index(sx: number, sy: number, l: number): number {
-    return ((sy - TOP_SY) * SW + sx) * LAYERS + l;
   }
 
   /**
@@ -230,23 +289,52 @@ export class DirtRenderer {
     return up + down + 1 <= STRIP_MAX && this.isOpen(sx, sy + down + 1);
   }
 
+  private markSlot(slot: number): void {
+    if (slot < this.dirtyLo) this.dirtyLo = slot;
+    if (slot > this.dirtyHi) this.dirtyHi = slot;
+  }
+
   private updateBlock(sx: number, sy: number): void {
+    const b = sy * SW + sx;
     const open = this.isOpen(sx, sy);
     const strip = !open && this.inStrip(sx, sy);
-    for (let l = 0; l < LAYERS; l++) {
-      const i = this.index(sx, sy, l);
-      if (open) this.mesh.setMatrixAt(i, this.zero);
-      else {
-        const zs = strip ? STRIP_DEPTH / LAYERS : ZVOX;
-        this.m.makeScale(VOX, VOX, zs);
-        this.m.setPosition(
-          (sx * SUB + SUB / 2) / CELL - COLS / 2,
-          ROWS / 2 - (sy * SUB + SUB / 2) / CELL,
-          DEPTH / 2 - (LAYERS - l - 0.5) * zs,
-        );
-        this.mesh.setMatrixAt(i, this.m);
-      }
+    const boxed =
+      !open &&
+      (strip ||
+        sx === 0 ||
+        sx === SW - 1 ||
+        this.isOpen(sx, sy - 1) ||
+        this.isOpen(sx, sy + 1) ||
+        this.isOpen(sx - 1, sy) ||
+        this.isOpen(sx + 1, sy));
+
+    const alpha = open || boxed ? 0 : 255;
+    const o = this.plateOffset(sx, sy) + 3;
+    if (this.plateData[o] !== alpha) {
+      this.plateData[o] = alpha;
+      this.plateDirty = true;
     }
+
+    let slot = this.slotOf[b];
+    if (!boxed) {
+      if (slot >= 0) {
+        this.mesh.setMatrixAt(slot, this.zero);
+        this.markSlot(slot);
+        this.freeSlots.push(slot);
+        this.slotOf[b] = -1;
+      }
+      return;
+    }
+    if (slot < 0) {
+      slot = this.freeSlots.pop() ?? this.usedSlots++;
+      this.slotOf[b] = slot;
+      this.mesh.setColorAt(slot, this.col.setHex(this.blockColor[b]));
+    }
+    const zs = strip ? STRIP_DEPTH : DEPTH;
+    this.m.makeScale(VOX, VOX, zs);
+    this.m.setPosition((sx * SUB + SUB / 2) / CELL - COLS / 2, ROWS / 2 - (sy * SUB + SUB / 2) / CELL, DEPTH / 2 - zs / 2);
+    this.mesh.setMatrixAt(slot, this.m);
+    this.markSlot(slot);
   }
 
   /** Stratum color at a logical pixel, used for dig debris. */
@@ -266,9 +354,9 @@ export class DirtRenderer {
     for (const i of this.dirt.dirty) {
       const sx0 = i % SW;
       const sy0 = Math.floor(i / SW);
-      // The jag wobble reaches one block sideways; carving can also turn
-      // neighbouring blocks in a column into a thin strip.
-      for (let sx = Math.max(0, sx0 - 1); sx <= Math.min(SW - 1, sx0 + 1); sx++) {
+      // The jag wobble reaches one block sideways and boxing looks one block
+      // further; carving can also turn blocks in a column into a thin strip.
+      for (let sx = Math.max(0, sx0 - 2); sx <= Math.min(SW - 1, sx0 + 2); sx++) {
         for (let sy = Math.max(TOP_SY, sy0 - STRIP_MAX - 1); sy <= Math.min(SH - 1, sy0 + STRIP_MAX + 1); sy++) {
           touched.add(sy * SW + sx);
         }
@@ -276,7 +364,7 @@ export class DirtRenderer {
     }
     for (const i of touched) this.updateBlock(i % SW, Math.floor(i / SW));
     this.dirt.dirty.length = 0;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.upload();
     this.revealGraffiti();
   }
 }

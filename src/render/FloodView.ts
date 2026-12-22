@@ -28,6 +28,16 @@ const WAVE: Record<FluidKind, { amp: number; speed: number }> = {
 /** Ticks for the wave to settle once the edge stops moving (and to build back up). */
 const WAVE_SETTLE = 50;
 const MARKER_COLOR: Record<FluidKind, number> = { water: 0x5fe0ff, magma: 0xff7a1a };
+/** Ticks between repaints of the churn while nothing new has filled. */
+const CHURN_TICKS = 2;
+
+const LUT_N = 4096;
+const LUT_SCALE = LUT_N / (Math.PI * 2);
+const SIN_LUT = Float32Array.from({ length: LUT_N }, (_, i) => Math.sin(i / LUT_SCALE));
+/** Table sine: thousands of blocks repaint per tick, and the result is quantized anyway. */
+function fsin(x: number): number {
+  return SIN_LUT[((x * LUT_SCALE) | 0) & (LUT_N - 1)];
+}
 
 function hash(a: number, b: number): number {
   let h = (a * 374761393 + b * 668265263) | 0;
@@ -49,6 +59,7 @@ export class FloodView {
   /** 0..1: how strongly the leading edge is rolling right now. */
   private surge = 0;
   private lastT = 0;
+  private drawnT = 0;
   private shown = 0;
 
   constructor() {
@@ -98,10 +109,7 @@ export class FloodView {
       this.lastT = flood.t;
       redraw = true;
     }
-    if (flood.changed.length) {
-      flood.changed.length = 0;
-      redraw = true;
-    }
+    flood.changed.length = 0;
     // The wave runs on simulation ticks, so it looks the same at any frame rate and freezes on pause.
     const dt = Math.max(0, flood.t - this.lastT);
     this.lastT = flood.t;
@@ -109,9 +117,11 @@ export class FloodView {
       const target = flood.active && flood.advancing ? 1 : 0;
       const step = dt / WAVE_SETTLE;
       this.surge = target > this.surge ? Math.min(1, this.surge + step) : Math.max(0, this.surge - step);
-      redraw = true;
     }
-    if (redraw) this.redraw(flood, flood.t);
+    if (redraw || flood.t - this.drawnT >= CHURN_TICKS) {
+      this.drawnT = flood.t;
+      this.redraw(flood, flood.t);
+    }
 
     this.marker.visible = reveal && hole !== null && Math.floor(frame / 12) % 2 === 0;
     if (hole && this.marker.visible) {
@@ -129,10 +139,10 @@ export class FloodView {
     const w = WAVE[flood.kind];
     const t = tick * w.speed;
     const roll =
-      Math.sin(t + sx * 0.5 + sy * 0.37) * 0.5 +
-      Math.sin(t * 0.53 - sx * 0.23 + sy * 0.61) * 0.3 +
-      Math.sin(t * 2.3 + sx * 0.9 - sy * 0.8) * 0.2;
-    const breath = 0.55 + 0.45 * Math.sin(t * 0.31);
+      fsin(t + sx * 0.5 + sy * 0.37) * 0.5 +
+      fsin(t * 0.53 - sx * 0.23 + sy * 0.61) * 0.3 +
+      fsin(t * 2.3 + sx * 0.9 - sy * 0.8) * 0.2;
+    const breath = 0.55 + 0.45 * fsin(t * 0.31);
     return w.amp * this.surge * breath * (0.5 + 0.5 * roll);
   }
 
@@ -145,11 +155,11 @@ export class FloodView {
     if (kind === 'water') {
       k =
         0.5 +
-        0.3 * Math.sin(sx * 0.42 + sy * 0.18 + tick * 0.08) +
-        0.2 * Math.sin(sx * 0.15 - sy * 0.5 - tick * 0.055);
+        0.3 * fsin(sx * 0.42 + sy * 0.18 + tick * 0.08) +
+        0.2 * fsin(sx * 0.15 - sy * 0.5 - tick * 0.055);
     } else {
-      const warp = Math.sin(sy * 0.12 + tick * 0.006) * 2;
-      k = 0.5 + 0.3 * Math.sin(sx * 0.16 + warp + tick * 0.01) + 0.2 * Math.sin(sy * 0.21 - sx * 0.07 - tick * 0.007);
+      const warp = fsin(sy * 0.12 + tick * 0.006) * 2;
+      k = 0.5 + 0.3 * fsin(sx * 0.16 + warp + tick * 0.01) + 0.2 * fsin(sy * 0.21 - sx * 0.07 - tick * 0.007);
     }
     k += (hash(sx >> 1, sy >> 1) - 0.5) * 0.18;
     return Math.max(0, Math.min(1, k));
@@ -160,12 +170,14 @@ export class FloodView {
     if (this.shown) d.fill(0);
     this.shown = 0;
     const { dark, light } = PALETTE[flood.kind];
-    const rolling = this.surge > 0;
+    // The wave can only hold back blocks this close behind the leading edge.
+    const reach = this.surge * WAVE[flood.kind].amp;
     for (const i of flood.filled) {
       const sx = i % SW;
       const sy = Math.floor(i / SW);
       if (sy < TOP_SY) continue;
-      if (rolling && flood.steps - flood.fillStep[i] < this.ebb(flood, sx, sy, tick)) continue;
+      const behind = flood.steps - flood.fillStep[i];
+      if (behind < reach && behind < this.ebb(flood, sx, sy, tick)) continue;
       const k = Math.round(this.churn(flood.kind, sx, sy, tick) * (SHADES - 1)) / (SHADES - 1);
       const o = ((sy - TOP_SY) * SW + sx) * 4;
       d[o] = dark[0] + (light[0] - dark[0]) * k;

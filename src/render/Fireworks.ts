@@ -53,6 +53,7 @@ export class Fireworks {
     const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.mesh = new THREE.InstancedMesh(unitBox, mat, MAX);
     this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
     for (let i = 0; i < MAX; i++) {
       this.mesh.setMatrixAt(i, this.zero);
       this.mesh.setColorAt(i, this.col.setHex(0xffffff));
@@ -80,6 +81,7 @@ export class Fireworks {
 
   /** Advance one 60Hz tick; returns how many rockets burst this tick. */
   tick(): number {
+    this.mesh.visible = this.active;
     if (!this.active) return 0;
     if (this.showT > 0) {
       this.showT--;

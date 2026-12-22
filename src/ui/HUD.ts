@@ -143,6 +143,7 @@ export class HUD {
       ['P/ESC', 'PAUSE'],
       ['M', 'MUTE'],
       ['C', 'CRT'],
+      ['O/PAD Y', 'OPTIONS'],
       ['PAD', 'STICK MOVE  A PUMP  START'],
     ];
     for (const [k, v] of lines) {

@@ -43,7 +43,11 @@ const FOV = 18;
 
 /** Three.js scene: tilted side-view camera over a voxel dirt wall, plus all entity views and effects. */
 export class Renderer implements Effects {
-  readonly renderer: THREE.WebGLRenderer;
+  private renderer: THREE.WebGLRenderer;
+  private antialias: boolean;
+  private readonly sun: THREE.DirectionalLight;
+  /** Frames are capped at 60fps, so adaptQuality expects gaps of a few display refreshes. */
+  fpsCapped = false;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
   private readonly target = new THREE.Vector3(0, -0.1, 0);
@@ -90,13 +94,10 @@ export class Renderer implements Effects {
   private readonly floodView = new FloodView();
   private readonly fireworks = new Fireworks();
 
-  constructor(canvas: HTMLCanvasElement, dirt: DirtGrid) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  constructor(canvas: HTMLCanvasElement, dirt: DirtGrid, antialias = true) {
+    this.antialias = antialias;
     this.pixelRatio = Math.min(window.devicePixelRatio, 1.5);
-    this.renderer.setPixelRatio(this.pixelRatio);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer = this.createRenderer(canvas, true);
     this.scene.background = new THREE.Color(0x05060f);
 
     const hemi = new THREE.HemisphereLight(0xb8c8ff, 0x3a2010, 1.25);
@@ -115,6 +116,7 @@ export class Renderer implements Effects {
     sc.far = 50;
     sun.shadow.bias = -0.0008;
     sun.shadow.normalBias = 0.02;
+    this.sun = sun;
     this.scene.add(sun, sun.target);
     const rim = new THREE.DirectionalLight(0x6a7aff, 0.6);
     rim.position.set(8, 4, -6);
@@ -144,6 +146,39 @@ export class Renderer implements Effects {
     this.buildLogo();
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  private createRenderer(canvas: HTMLCanvasElement, shadows: boolean): THREE.WebGLRenderer {
+    const r = new THREE.WebGLRenderer({ canvas, antialias: this.antialias, powerPreference: 'high-performance' });
+    r.setPixelRatio(this.pixelRatio);
+    r.shadowMap.enabled = shadows;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    return r;
+  }
+
+  /** The canvas currently drawn to (replaced when antialiasing is toggled). */
+  get canvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  /**
+   * Antialiasing is fixed when a WebGL context is created, so switching it
+   * swaps in a fresh canvas and renderer; scene resources re-upload on the
+   * next frame.
+   */
+  setAntialias(on: boolean): void {
+    if (on === this.antialias) return;
+    this.antialias = on;
+    const old = this.renderer;
+    const canvas = old.domElement.cloneNode(false) as HTMLCanvasElement;
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
+    this.renderer = this.createRenderer(canvas, old.shadowMap.enabled);
+    old.domElement.replaceWith(canvas);
+    old.dispose();
+    old.forceContextLoss();
+    this.resize();
   }
 
   private paintSky(round: number): void {
@@ -444,12 +479,20 @@ export class Renderer implements Effects {
     // Ignore hitches from hidden/throttled tabs.
     if (dt > 100 || document.hidden) return;
     this.sampledFrames++;
-    if (dt > 19) this.slowFrames++;
+    if (dt > (this.fpsCapped ? 26 : 19)) this.slowFrames++;
     if (this.sampledFrames < 90) return;
     if (this.slowFrames > 45 && this.pixelRatio > 0.75) {
       this.pixelRatio = Math.max(0.75, this.pixelRatio - 0.25);
       this.renderer.setPixelRatio(this.pixelRatio);
       this.resize();
+    } else if (this.slowFrames > 45 && this.renderer.shadowMap.enabled) {
+      // Last resort: the shadow pass and its filtering are the biggest remaining GPU cost.
+      this.renderer.shadowMap.enabled = false;
+      this.scene.traverse((o) => {
+        const mat = (o as THREE.Mesh).material;
+        if (!mat) return;
+        for (const m of Array.isArray(mat) ? mat : [mat]) m.needsUpdate = true;
+      });
     }
     this.sampledFrames = 0;
     this.slowFrames = 0;

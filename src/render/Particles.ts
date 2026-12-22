@@ -43,6 +43,7 @@ export class Particles {
     this.floor[i] = floor;
     this.mesh.setColorAt(i, this.col.setHex(color));
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.mesh.visible = true;
   }
 
   burst(x: number, y: number, colors: readonly number[], count: number, power: number): void {
@@ -66,6 +67,7 @@ export class Particles {
 
   /** Advance one 60Hz tick. */
   update(): void {
+    if (!this.mesh.visible) return;
     let any = false;
     for (let i = 0; i < MAX; i++) {
       if (this.life[i] <= 0) continue;
@@ -97,10 +99,13 @@ export class Particles {
       this.m.compose(this.p, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);
     }
-    if (any) this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    // Idle: skip drawing (and shadowing) every empty slot.
+    if (!any) this.mesh.visible = false;
   }
 
   clear(): void {
+    this.mesh.visible = false;
     this.life.fill(0);
     for (let i = 0; i < MAX; i++) this.mesh.setMatrixAt(i, this.zero);
     this.mesh.instanceMatrix.needsUpdate = true;

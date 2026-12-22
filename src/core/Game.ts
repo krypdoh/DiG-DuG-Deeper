@@ -19,8 +19,9 @@ import {
 } from './constants';
 import type { Input } from './Input';
 import { HighScores } from './HighScores';
-import { anyCheat, loadCheats, saveCheats, type CheatName } from './Cheats';
-import { CheatMenu } from '../ui/CheatMenu';
+import { CHEAT_LABELS, anyCheat, loadCheats, saveCheats, type CheatName } from './Cheats';
+import { SETTING_LABELS, loadSettings, saveSettings, type SettingName } from './Settings';
+import { ToggleMenu } from '../ui/ToggleMenu';
 import { audio, type SfxName } from './sound';
 import type { DeathCause, Effects, GameCtx, GameMode } from './types';
 import { biomeForRound } from '../world/Biomes';
@@ -125,7 +126,9 @@ export class Game implements GameCtx, SceneState {
   private cheated = false;
   private moonClicks = 0;
   private lastMoonClick = 0;
-  private readonly cheatMenu: CheatMenu;
+  private readonly cheatMenu: ToggleMenu;
+  readonly settings = loadSettings();
+  private readonly optionsMenu: ToggleMenu;
   private hi = 0;
   private lives = 3;
   private nextLife = EXTRA_LIFE_AT;
@@ -190,7 +193,8 @@ export class Game implements GameCtx, SceneState {
     hudParent: HTMLElement,
     private readonly input: Input,
   ) {
-    this.renderer = new Renderer(canvas, this.dirt);
+    this.renderer = new Renderer(canvas, this.dirt, this.settings.antialias);
+    this.renderer.fpsCapped = this.settings.cap60;
     this.fx = this.renderer;
     this.hud = new HUD(hudParent);
     this.hi = Math.max(Number(localStorage.getItem(HI_KEY) ?? localStorage.getItem(LEGACY_HI_KEY) ?? 0) || 0, this.highScores.top);
@@ -199,13 +203,30 @@ export class Game implements GameCtx, SceneState {
     this.hud.setPadMode(this.input.padConnected);
     // The audio module persists mute under this key; it exposes no getter.
     this.hud.setMuted(localStorage.getItem('dd_muted') === '1');
-    this.cheatMenu = new CheatMenu(
+    const cheatNames = Object.keys(CHEAT_LABELS) as CheatName[];
+    this.cheatMenu = new ToggleMenu(
       hudParent,
-      this.cheats,
-      (name) => this.toggleCheat(name),
+      'CHEAT MENU',
+      '#ff3cc8',
+      'cheats',
+      cheatNames.map((n) => ({ label: CHEAT_LABELS[n], get: () => this.cheats[n] })),
+      (i) => this.toggleCheat(cheatNames[i]),
       () => this.cheatMenu.setOpen(false),
     );
-    canvas.addEventListener('pointerdown', (ev) => this.onMoonClick(ev.clientX, ev.clientY));
+    const settingNames = Object.keys(SETTING_LABELS) as SettingName[];
+    this.optionsMenu = new ToggleMenu(
+      hudParent,
+      'OPTIONS',
+      '#5fe0ff',
+      'options',
+      settingNames.map((n) => ({ label: SETTING_LABELS[n], get: () => this.settings[n] })),
+      (i) => this.toggleSetting(settingNames[i]),
+      () => this.optionsMenu.setOpen(false),
+    );
+    // The canvas is swapped when antialiasing changes, so listen above it.
+    window.addEventListener('pointerdown', (ev) => {
+      if (ev.target === this.renderer.canvas) this.onMoonClick(ev.clientX, ev.clientY);
+    });
     this.enterTitle();
   }
 
@@ -232,6 +253,30 @@ export class Game implements GameCtx, SceneState {
     saveCheats(this.cheats);
     this.cheatMenu.refresh();
     audio.sfx(this.cheats[name] ? 'extraLife' : 'inflate');
+  }
+
+  // ---- options ----
+  private toggleSetting(name: SettingName): void {
+    this.settings[name] = !this.settings[name];
+    saveSettings(this.settings);
+    if (name === 'antialias') this.renderer.setAntialias(this.settings.antialias);
+    this.renderer.fpsCapped = this.settings.cap60;
+    this.optionsMenu.refresh();
+    audio.sfx(this.settings[name] ? 'extraLife' : 'inflate');
+  }
+
+  /** Arrow/Enter/pad control for whichever menu is open; returns false when none is. */
+  private driveMenu(): boolean {
+    const menu = this.optionsMenu.open ? this.optionsMenu : this.cheatMenu.open ? this.cheatMenu : null;
+    if (!menu) return false;
+    const input = this.input;
+    if (input.pressed('ArrowUp')) menu.move(-1);
+    if (input.pressed('ArrowDown')) menu.move(1);
+    if (input.pressed('Enter') || input.pressed('PadA')) menu.activate();
+    if (input.pressed('Escape') || input.pressed('Backspace') || (menu === this.optionsMenu && input.pressed('KeyO'))) {
+      menu.setOpen(false);
+    }
+    return true;
   }
 
   // ---- GameCtx ----
@@ -579,6 +624,17 @@ export class Game implements GameCtx, SceneState {
       if (input.pressed('KeyC')) this.hud.toggleCrt();
     }
 
+    if (this.driveMenu()) {
+      input.consume();
+      return;
+    }
+    if (this.mode !== 'enterName' && input.pressed('KeyO')) {
+      this.optionsMenu.setOpen(true);
+      this.setWalking(false);
+      input.consume();
+      return;
+    }
+
     if ((this.mode === 'playing' || this.mode === 'bonus') && (input.pressed('KeyP') || input.pressed('Escape'))) {
       this.paused = !this.paused;
       if (this.paused) {
@@ -586,7 +642,7 @@ export class Game implements GameCtx, SceneState {
         audio.stopMusic();
       } else audio.playMusic(this.overdrive > 0 ? 'overdrive' : 'main');
     }
-    if (this.paused || this.cheatMenu.open) {
+    if (this.paused) {
       input.consume();
       return;
     }

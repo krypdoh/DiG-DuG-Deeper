@@ -33,6 +33,7 @@ The build uses relative paths, so `dist/` can be hosted from any static web serv
 | P / Esc                     | Pause                           |
 | M                           | Mute / unmute (remembered)      |
 | C                           | Toggle the CRT screen effect    |
+| O (gamepad Y)               | Options: 60 fps cap, antialiasing (remembered) |
 
 ## Gameplay
 
