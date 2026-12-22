@@ -89,6 +89,10 @@ const COW_UFO_WINDOW = 600;
 const HOLE_REVEAL_TICKS = 180;
 /** How long the flood warning stays up. */
 const FLOOD_MSG_TICKS = 240;
+/** Grace period between springing the hole and the fluid starting to flow. */
+const FLOOD_DELAY_TICKS = 120;
+/** Modes where the cheat level skips (N, #) are allowed. */
+const JUMP_MODES = new Set(['ready', 'playing', 'dying', 'roundClear', 'bonusReady', 'bonus', 'bonusEnd']);
 /** Bonus intro card, then the how-to card for bonuses that carry a hint. */
 const BONUS_CARD_TICKS = 100;
 const BONUS_HINT_TICKS = 180;
@@ -180,6 +184,9 @@ export class Game implements GameCtx, SceneState {
   private attract: AttractScene | null = null;
   private holeSprung = false;
   private floodMsgT = 0;
+  private floodDelay = 0;
+  /** Digits typed into the cheat GO TO LEVEL prompt, or null while it's closed. */
+  private levelEntry: string | null = null;
   private holeRevealT = 0;
   private cowCStreak = 0;
   private cowWindowUntil = -1;
@@ -480,6 +487,7 @@ export class Game implements GameCtx, SceneState {
     this.hole = null;
     this.holeSprung = false;
     this.floodMsgT = 0;
+    this.floodDelay = 0;
     this.holeRevealT = 0;
   }
 
@@ -607,10 +615,11 @@ export class Game implements GameCtx, SceneState {
 
   private respawn(): void {
     // A flood drains when the hero is lost; the hole is spent, so the hunt resumes.
-    const drained = this.flood.active;
+    const drained = this.flood.active || this.floodDelay > 0;
     if (drained) {
       this.flood.reset();
       this.floodMsgT = 0;
+      this.floodDelay = 0;
     }
     for (const e of this.enemies) {
       if (!e.active) continue;
@@ -644,10 +653,43 @@ export class Game implements GameCtx, SceneState {
     }
   }
 
+  /** Cheat GO TO LEVEL prompt: digits, Backspace, Enter to jump, Escape to cancel. */
+  private driveLevelEntry(): void {
+    const input = this.input;
+    let entry = this.levelEntry ?? '';
+    for (const ch of input.typed) if (ch >= '0' && ch <= '9' && entry.length < 3) entry += ch;
+    if (input.pressed('Backspace')) entry = entry.slice(0, -1);
+    this.levelEntry = entry;
+    if (input.pressed('Escape')) {
+      this.levelEntry = null;
+      return;
+    }
+    if (input.pressed('Enter') || input.pressed('PadA')) {
+      this.levelEntry = null;
+      const n = parseInt(entry, 10);
+      if (n >= 1) this.jumpToRound(n);
+    }
+  }
+
+  private jumpToRound(round: number): void {
+    this.cheated = true;
+    this.paused = false;
+    this.setWalking(false);
+    this.player.pump.reset();
+    this.round = Math.max(1, Math.floor(round));
+    this.clearBonus();
+    this.startRound();
+  }
+
   // ---- per tick ----
   update(): void {
     const input = this.input;
     input.poll();
+    if (this.levelEntry !== null) {
+      this.driveLevelEntry();
+      input.consume();
+      return;
+    }
     // While typing initials, M and C are letters, not shortcuts.
     if (this.mode !== 'enterName') {
       if (input.pressed('KeyM')) {
@@ -666,6 +708,20 @@ export class Game implements GameCtx, SceneState {
       this.setWalking(false);
       input.consume();
       return;
+    }
+
+    if (anyCheat(this.cheats) && JUMP_MODES.has(this.mode)) {
+      if (input.typed.includes('#')) {
+        this.levelEntry = '';
+        this.setWalking(false);
+        input.consume();
+        return;
+      }
+      if (input.pressedCodes.includes('KeyN')) {
+        this.jumpToRound(this.round + 1);
+        input.consume();
+        return;
+      }
     }
 
     if ((this.mode === 'playing' || this.mode === 'bonus') && (input.pressed('KeyP') || input.pressed('Escape'))) {
@@ -772,6 +828,7 @@ export class Game implements GameCtx, SceneState {
   private updateEntry(): void {
     const input = this.input;
     for (const ch of input.typed) {
+      if (!INITIAL_CHARS.includes(ch)) continue;
       this.initials[this.cursor] = ch;
       if (this.cursor < 2) this.cursor++;
       audio.sfx('inflate');
@@ -1265,6 +1322,10 @@ export class Game implements GameCtx, SceneState {
       if (this.dirt.pointOpen(hole.x + CELL / 2, hole.y + CELL / 2)) this.springHole(hole);
       return;
     }
+    if (this.floodDelay > 0) {
+      if (--this.floodDelay === 0) this.flood.start(hole.kind, hole.x, hole.y);
+      return;
+    }
     const flood = this.flood;
     flood.update();
     if (!flood.active) return;
@@ -1286,8 +1347,8 @@ export class Game implements GameCtx, SceneState {
   private springHole(hole: HoleSpawn): void {
     this.holeSprung = true;
     this.holeRevealT = 0;
-    this.flood.start(hole.kind, hole.x, hole.y);
-    this.floodMsgT = FLOOD_MSG_TICKS;
+    this.floodDelay = FLOOD_DELAY_TICKS;
+    this.floodMsgT = FLOOD_DELAY_TICKS + FLOOD_MSG_TICKS;
     this.fx.shards(hole.x + CELL / 2, hole.y + CELL / 2, FLUID_SHARDS[hole.kind], 40, 1.4);
     this.fx.shake(0.3);
     audio.sfx('rockCrush');
@@ -1417,6 +1478,10 @@ export class Game implements GameCtx, SceneState {
     hud.showEntry(
       this.mode === 'enterName' ? { initials: this.initials, cursor: this.cursor, score: this.score, flashOn: flash } : null,
     );
+    if (this.levelEntry !== null) {
+      hud.message('GO TO LEVEL', `${this.levelEntry}_  ENTER`, '#ff3cc8');
+      return;
+    }
     switch (this.mode) {
       case 'title':
       case 'cast':
@@ -1442,7 +1507,7 @@ export class Game implements GameCtx, SceneState {
       case 'playing':
       case 'bonus':
         if (!this.paused && this.floodMsgT > 0) {
-          const magma = this.flood.kind === 'magma';
+          const magma = (this.hole?.kind ?? this.flood.kind) === 'magma';
           hud.message(magma ? "YOU'VE HIT MAGMA!" : "YOU'VE HIT WATER!", 'GET TO THE SURFACE!', magma ? '#ff7a1a' : '#5fe0ff');
           break;
         }

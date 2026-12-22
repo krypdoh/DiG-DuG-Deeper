@@ -169,7 +169,7 @@ export class Input implements Pad {
     this.onAnyKey?.();
     if (!e.repeat) this.downCodes.push(code);
     if (ARROWS.has(code)) this.edges.add(code);
-    if (e.key.length === 1 && /[a-z0-9!?.* ]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key.length === 1 && /[a-z0-9!?.* #]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       this.typedChars.push(e.key.toUpperCase());
     }
     if (dir !== undefined) {
