@@ -72,7 +72,7 @@ const GEM_SHARDS: Record<string, readonly number[]> = {
   gold: [0xffd24a, 0xfff0a0, 0xffffff],
   ruby: [0xff3a4a, 0xff8a90, 0xffffff],
 };
-const INITIAL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
+const INITIAL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!?.* ';
 /** Attract loop: title for this long, then the character roll call, the demo, and the high score table. */
 const TITLE_TICKS = 600;
 const ATTRACT_SCORES_TICKS = 420;
@@ -788,7 +788,8 @@ export class Game implements GameCtx, SceneState {
     if (input.pressed('ArrowRight')) this.cursor = Math.min(2, this.cursor + 1);
     // Ignore Enter briefly so mashing through GAME OVER doesn't save "AAA".
     const confirm = this.modeT > 30 && input.pressed('Enter');
-    if (input.firePressed) {
+    // Space is a pump key too; when it typed a blank, don't also advance or save.
+    if (input.firePressed && !input.typed.includes(' ')) {
       if (this.cursor < 2) this.cursor++;
       else this.submitEntry();
       return;

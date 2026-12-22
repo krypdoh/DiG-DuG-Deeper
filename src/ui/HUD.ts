@@ -258,7 +258,7 @@ export class HUD {
       l.el.classList.toggle('active', active);
     });
     const save = this.padMode ? 'PRESS START TO SAVE' : 'PRESS ENTER TO SAVE';
-    const pick = this.padMode ? 'UP/DOWN PICKS A LETTER' : 'TYPE A-Z OR 0-9';
+    const pick = this.padMode ? 'UP/DOWN PICKS A LETTER' : 'TYPE A-Z 0-9 ! ? . * OR SPACE';
     this.entryHint.set(state.cursor >= 2 ? save : pick);
   }
 
