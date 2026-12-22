@@ -70,8 +70,13 @@ src/
 
 The `src/audio` module is pure Web Audio with no samples:
 
-- **Guitar**: sawtooth voices through a two-stage high-gain amp model with a cabinet simulation. Rhythm guitars are double-tracked and panned hard left and right.
-- **Drums and bass**: synthesized kick, snare, hats, crash and electric bass.
-- **Music**: a lookahead step sequencer playing the title riff, the walking-gated main theme, the Overdrive shred loop, and short stingers for round start, round clear and game over.
+- **Guitar** (`Guitar.ts`): each note is a pair of detuned sawtooths with a pick-noise transient, a slight sharp-then-settle pitch, and a string-damping filter that tracks pitch. Notes feed a persistent amp: two oversampled WaveShaper stages at moderate gain, mid and presence EQ, and a 4x12 cabinet impulse response generated in code and played through a `ConvolverNode`, followed by a low cut and a 250 Hz mud cut.
+- **Double-tracking**: rhythm guitars are panned hard left and right, and every hit gets its own small timing, tuning and pick-strength variation so the two sides sound like separate takes.
+- **Lead space** (`Space.ts`): the lead alone gets a synthesized room reverb and a tempo-synced ping-pong delay. Rhythm guitars, bass and drums stay dry.
+- **Drums and bass** (`Drums.ts`): synthesized kick, snare, hats and crash. The kick is short and clicky so double-kick passages stay tight. The bass sits on its own bus, which ducks under each kick.
+- **Timing**: oversampled WaveShapers add browser-dependent latency (about 8 ms through the amp in Chrome). On unlock, `calibrateLatency()` measures it with a tiny offline render, and guitar and bass notes are scheduled that much early so they land on the drums.
+- **Music** (`Music.ts`): a lookahead step sequencer playing tracks written in a compact text notation: the title riff, the walking-gated main theme, the Overdrive shred loop, and short stingers for round start, round clear and game over.
+
+`renderTrack()` in `Music.ts` schedules a track onto any context, so it can be rendered with an `OfflineAudioContext` to analyse or export the mix.
 
 The game talks to it through a small API exported from `src/audio/index.ts` (`audio.playMusic`, `audio.sfx`, `audio.setWalking`, `audio.toggleMute`, and so on).
