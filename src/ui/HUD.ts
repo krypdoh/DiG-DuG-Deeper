@@ -142,7 +142,9 @@ export class HUD {
       ['M', 'MUTE'],
       ['C', 'CRT'],
       ['O / PAD Y', 'OPTIONS'],
-      ['PAD', 'STICK MOVE  A PUMP  START'],
+      ['PAD STICK / D-PAD', 'MOVE + DIG'],
+      ['PAD A / X', 'PUMP'],
+      ['PAD START', 'START / PAUSE'],
     ];
     for (const [k, v] of lines) {
       const row = div(help, 'help-row');
