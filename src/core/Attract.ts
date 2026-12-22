@@ -1,4 +1,5 @@
-import { CELL, DOWN, LEFT, POP_POINTS, RIGHT, ROCK_POINTS, UP, type Dir } from './constants';
+import { CELL, DOWN, EXTRA_LIFE_AT, EXTRA_LIFE_EVERY, LEFT, POP_POINTS, RIGHT, ROCK_POINTS, UP, type Dir } from './constants';
+import { BONUS_AFTER_ROUNDS, TRIAL_EVERY, TRIAL_FROM } from '../world/BonusRounds';
 import type { Pad } from './Input';
 import type { GameCtx } from './types';
 import type { Enemy } from '../entities/Enemy';
@@ -146,6 +147,58 @@ export class CastScene implements AttractScene {
       this.fygar.chargeT = 0;
     } else if (e !== this.fygar && since === 20) e.facingRight = true;
     else if (e === this.fygar && this.fygarBreathed && since > 150) e.facingRight = true;
+  }
+}
+
+const INFO_TICKS = 540;
+const INFO_LINE_GAP = 16;
+
+const pts = (n: number): string => n.toLocaleString('en-US');
+
+/** Free lives on top, bonus rounds below; `row` is the field row in cells. */
+const INFO_LINES: readonly { text: string; color: number; size: number; row: number }[] = [
+  { text: 'FREE LIFE AT', color: 0xffe14a, size: 0.065, row: 3 },
+  { text: `${pts(EXTRA_LIFE_AT)} AND ${pts(EXTRA_LIFE_AT + EXTRA_LIFE_EVERY)}`, color: 0xf4f6ff, size: 0.065, row: 4.6 },
+  { text: `THEN EVERY ${pts(EXTRA_LIFE_EVERY)} PTS`, color: 0x5fe0ff, size: 0.05, row: 6 },
+  { text: 'BONUS ROUND AFTER', color: 0xffe14a, size: 0.065, row: 9 },
+  { text: `ROUNDS ${BONUS_AFTER_ROUNDS.slice(0, 4).join(' ')}`, color: 0xf4f6ff, size: 0.065, row: 10.6 },
+  { text: BONUS_AFTER_ROUNDS.slice(4).join(' '), color: 0xf4f6ff, size: 0.065, row: 12 },
+  { text: `THEN EVERY ${TRIAL_EVERY}TH FROM ${TRIAL_FROM}`, color: 0x5fe0ff, size: 0.05, row: 13.4 },
+];
+
+/** Rules card: what score earns a free life and which rounds lead into a bonus. */
+export class InfoScene implements AttractScene {
+  private t = 0;
+
+  get done(): boolean {
+    return this.t >= INFO_TICKS;
+  }
+
+  get caption(): string {
+    return 'FREE LIVES AND BONUS ROUNDS';
+  }
+
+  get labels(): SceneLabel[] {
+    return INFO_LINES.filter((_, i) => this.t >= i * INFO_LINE_GAP).map((l) => ({
+      text: l.text,
+      px: at(7),
+      py: at(l.row),
+      color: l.color,
+      size: l.size,
+    }));
+  }
+
+  setup(ctx: GameCtx): { enemies: Enemy[]; rocks: Rock[] } {
+    ctx.dirt.reset();
+    ctx.player.spawn(at(6), at(1), RIGHT);
+    return { enemies: [], rocks: [] };
+  }
+
+  update(ctx: GameCtx): void {
+    this.t++;
+    const p = ctx.player;
+    p.savePrev();
+    p.walking = false;
   }
 }
 

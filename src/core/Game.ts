@@ -57,7 +57,7 @@ import {
 import { Renderer, type SceneState } from '../render/Renderer';
 import { HUD } from '../ui/HUD';
 import { CowUfo } from '../entities/CowUfo';
-import { CastScene, DemoScene, type AttractScene } from './Attract';
+import { CastScene, DemoScene, InfoScene, type AttractScene } from './Attract';
 
 const HI_KEY = 'digdugreloaded.hiscore';
 const LEGACY_HI_KEY = 'digdugdeeper.hiscore';
@@ -275,12 +275,18 @@ export class Game implements GameCtx, SceneState {
     this.cheatMenu.setOpen(!this.cheatMenu.open);
     if (this.cheatMenu.open) {
       this.setWalking(false);
+      this.cheats.enabled = true;
+      saveCheats(this.cheats);
+      this.cheatMenu.refresh();
       audio.sfx('powerup');
     }
   }
 
   private toggleCheat(name: CheatName): void {
     this.cheats[name] = !this.cheats[name];
+    if (name === 'enabled' && !this.cheats.enabled) {
+      for (const k of Object.keys(this.cheats) as CheatName[]) this.cheats[k] = false;
+    } else if (this.cheats[name]) this.cheats.enabled = true;
     saveCheats(this.cheats);
     this.cheatMenu.refresh();
     audio.sfx(this.cheats[name] ? 'extraLife' : 'inflate');
@@ -444,6 +450,7 @@ export class Game implements GameCtx, SceneState {
     else scene.update(this);
     if (!scene.done) return;
     if (this.mode === 'cast') this.startAttract(new DemoScene(), 'demo');
+    else if (!(scene instanceof InfoScene)) this.startAttract(new InfoScene(), 'demo');
     else {
       this.attract = null;
       this.showScoreTable(-1);

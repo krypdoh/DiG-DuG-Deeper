@@ -101,6 +101,12 @@ const AFTER: Record<number, BonusKind> = {
   42: 'overdrive',
 };
 
+/** Rounds that are followed by a named bonus, in order. */
+export const BONUS_AFTER_ROUNDS = Object.keys(AFTER).map(Number);
+/** From this round on, every TRIAL_EVERY-th round is followed by a biome trial. */
+export const TRIAL_FROM = 50;
+export const TRIAL_EVERY = 10;
+
 const BIOME_TRIAL: Record<string, BonusKind> = {
   TOPSOIL: 'harvest',
   CLAY: 'gemRush',
@@ -121,9 +127,9 @@ export function specFor(kind: BonusKind): BonusSpec {
 export function bonusAfterClear(round: number): BonusKind | null {
   const named = AFTER[round];
   if (named) return named;
-  if (round >= 50 && round % 10 === 0) {
+  if (round >= TRIAL_FROM && round % TRIAL_EVERY === 0) {
     const mapped = BIOME_TRIAL[biomeForRound(round).name];
-    const step = Math.floor(round / 10) - 5;
+    const step = Math.floor((round - TRIAL_FROM) / TRIAL_EVERY);
     return TRIAL_ROTATION[((step % TRIAL_ROTATION.length) + TRIAL_ROTATION.length) % TRIAL_ROTATION.length] ?? mapped ?? 'caveIn';
   }
   return null;

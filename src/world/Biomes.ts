@@ -72,9 +72,37 @@ const MAGMA: Biome = {
   flecks: false,
 };
 
-/** Named descent that repeats every 10 rounds. */
+const TOXIC: Biome = {
+  name: 'TOXIC',
+  strata: [0xc6ff4a, 0x7ee02a, 0x3aa82a, 0x1a5a22],
+  grass: 0x9aff3a,
+  sky: ['#040a04', '#0c2410', '#1a3a14', '#081008', '#040804'],
+  background: 0x040a04,
+  bedrock: 0x0e1a0c,
+  flecks: true,
+};
+
+const GOLD: Biome = {
+  name: 'GOLD',
+  strata: [0xffe066, 0xe0b030, 0xa8742a, 0x5e3a1c],
+  grass: 0x8aa43a,
+  sky: ['#0a0804', '#241a0a', '#3a2a10', '#100c06', '#080604'],
+  background: 0x0a0804,
+  bedrock: 0x1e140a,
+  flecks: true,
+};
+
+/**
+ * Named descent that repeats every 10 rounds. The rare biomes take over one
+ * slot of a 30-round cycle each: TOXIC replaces the second CLAY round of the
+ * second descent (14, 44, ...), GOLD the second CRYSTAL round of the same descent (19, 49, ...).
+ */
 export function biomeForRound(round: number): Biome {
-  const slot = ((Math.max(1, round) - 1) % 10) + 1;
+  const r = Math.max(1, round) - 1;
+  const slot = (r % 10) + 1;
+  const descent = Math.floor(r / 10) % 3;
+  if (slot === 4 && descent === 1) return TOXIC;
+  if (slot === 9 && descent === 1) return GOLD;
   if (slot <= 2) return TOPSOIL;
   if (slot <= 4) return CLAY;
   if (slot <= 6) return STONE;
