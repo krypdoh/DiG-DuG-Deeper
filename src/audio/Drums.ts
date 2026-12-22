@@ -6,23 +6,23 @@ export function kick(eng: AudioEngine, dest: AudioNode, t: number, gain = 0.9): 
   const osc = ctx.createOscillator();
   osc.type = 'sine';
   osc.frequency.setValueAtTime(160, t);
-  osc.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+  osc.frequency.exponentialRampToValueAtTime(50, t + 0.1);
   const g = ctx.createGain();
   g.gain.setValueAtTime(gain, t);
-  g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
   osc.connect(g).connect(dest);
   osc.start(t);
-  osc.stop(t + 0.4);
+  osc.stop(t + 0.25);
 
   // Beater click.
   const click = eng.noiseSource(t, 0.01);
   if (click) {
     const cg = ctx.createGain();
-    cg.gain.setValueAtTime(gain * 0.25, t);
+    cg.gain.setValueAtTime(gain * 0.4, t);
     cg.gain.exponentialRampToValueAtTime(0.001, t + 0.01);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 3000;
+    lp.frequency.value = 4500;
     click.connect(lp).connect(cg).connect(dest);
   }
 }

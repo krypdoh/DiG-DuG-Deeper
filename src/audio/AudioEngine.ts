@@ -20,7 +20,7 @@ export class AudioEngine {
   private muted: boolean;
   private readonly masterLevel = 0.8;
   /** Mix levels at full volume; the player's volume settings scale these. */
-  private readonly musicLevel = 0.4;
+  private readonly musicLevel = 0.5;
   private readonly sfxLevel = 1.0;
   private musicVol: number;
   private sfxVol: number;

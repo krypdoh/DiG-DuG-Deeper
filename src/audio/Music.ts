@@ -1,6 +1,7 @@
 import type { AudioEngine } from './AudioEngine';
 import { GuitarAmp, playBass, pluck } from './Guitar';
 import { crash, hat, kick, snare } from './Drums';
+import { LeadSpace } from './Space';
 import type { MusicTrack } from './index';
 
 interface Note {
@@ -230,24 +231,42 @@ const TRACKS: Record<MusicTrack, TrackDef> = {
 const trackLength = (t: TrackDef): number =>
   Math.max(t.lead.length, t.rhythm.length, t.bass.length, t.drums.length);
 
-/** Per-play signal chain: double-tracked rhythm hard L/R, centered lead with width. */
+/** Per-play signal chain: double-tracked rhythm hard L/R, centered lead with width and ambience. */
 interface Rig {
   bus: GainNode;
+  /** Bass goes through here so it can duck under each kick. */
+  bassBus: GainNode;
   rhythmL: GuitarAmp;
   rhythmR: GuitarAmp;
   lead: GuitarAmp;
+  space: LeadSpace;
 }
 
-function makeRig(ctx: BaseAudioContext, out: AudioNode): Rig {
+function makeRig(ctx: BaseAudioContext, out: AudioNode, bpm: number): Rig {
   const bus = ctx.createGain();
   bus.connect(out);
+  const bassBus = ctx.createGain();
+  bassBus.connect(bus);
+  const lead = new GuitarAmp(ctx, bus, { pan: 0, level: 0.3, drive: 1.3, tone: 4600, width: 0.35 });
+  const space = new LeadSpace(ctx, bus, bpm);
+  lead.output.connect(space.input);
   return {
     bus,
+    bassBus,
     rhythmL: new GuitarAmp(ctx, bus, { pan: -0.9, level: 0.3, tone: 4800 }),
     rhythmR: new GuitarAmp(ctx, bus, { pan: 0.9, level: 0.3, tone: 5100 }),
-    lead: new GuitarAmp(ctx, bus, { pan: 0, level: 0.3, drive: 1.3, tone: 4600, width: 0.35 }),
+    lead,
+    space,
   };
 }
+
+function disposeRig(rig: Rig): void {
+  rig.bus.disconnect();
+  rig.space.dispose();
+}
+
+/** Uniform random in [-amt, amt]. */
+const jitter = (amt: number): number => (Math.random() * 2 - 1) * amt;
 
 function scheduleStep(eng: AudioEngine, rig: Rig, tr: TrackDef, step: number, t: number, stepDur: number): void {
   const at = <T>(arr: T[]): T | undefined =>
@@ -267,17 +286,26 @@ function scheduleStep(eng: AudioEngine, rig: Rig, tr: TrackDef, step: number, t:
     const r = chord.midi;
     const notes = chord.open ? [r, r + 7, r + 12] : [r, r + 7];
     const dur = chord.len * stepDur * 0.97;
-    const o = { palmMute: !chord.open, level: 0.55 };
-    pluck(rig.rhythmL, t, notes, dur, { ...o, detune: -4 });
-    pluck(rig.rhythmR, t + 0.009, notes, dur, { ...o, detune: 5 });
+    // Two "takes" that never line up exactly: independent timing, tuning and pick strength per hit.
+    const palmMute = !chord.open;
+    pluck(rig.rhythmL, t + 0.003 + jitter(0.003), notes, dur,
+      { palmMute, level: 0.55 * (1 + jitter(0.1)), detune: -4 + jitter(3) });
+    pluck(rig.rhythmR, t + 0.009 + jitter(0.003), notes, dur,
+      { palmMute, level: 0.55 * (1 + jitter(0.1)), detune: 5 + jitter(3) });
   }
 
   const b = at(tr.bass);
-  if (b) playBass(eng, rig.bus, t, b.midi, b.len * stepDur * 0.85, 0.3);
+  if (b) playBass(eng, rig.bassBus, t, b.midi, b.len * stepDur * 0.85, 0.24);
 
   const d = at(tr.drums);
   if (d) {
-    if (d.includes('k')) kick(eng, rig.bus, t, tr.spb === 4 ? 0.6 : 0.75);
+    if (d.includes('k')) {
+      kick(eng, rig.bus, t, tr.spb === 4 ? 0.45 : 0.75);
+      const g = rig.bassBus.gain;
+      g.setValueAtTime(1, t);
+      g.linearRampToValueAtTime(0.45, t + 0.004);
+      g.setTargetAtTime(1, t + 0.02, Math.min(0.05, stepDur * 0.4));
+    }
     if (d.includes('s')) snare(eng, rig.bus, t, 0.5);
     if (d.includes('h')) hat(eng, rig.bus, t, false, 0.07);
     if (d.includes('o')) hat(eng, rig.bus, t, true, 0.08);
@@ -291,7 +319,7 @@ export function renderTrack(eng: AudioEngine, name: MusicTrack, seconds: number)
   const out = eng.musicBus;
   if (!ctx || !out) return;
   const tr = TRACKS[name];
-  const rig = makeRig(ctx, out);
+  const rig = makeRig(ctx, out, tr.bpm);
   const len = trackLength(tr);
   const stepDur = 60 / tr.bpm / tr.spb;
   for (let step = 0, t = 0.05; t < seconds; step++, t += stepDur) {
@@ -337,8 +365,8 @@ export class Music {
     const out = this.eng.musicBus;
     if (!ctx || !out) return;
     this.stop();
-    this.rig = makeRig(ctx, out);
     this.track = TRACKS[name];
+    this.rig = makeRig(ctx, out, this.track.bpm);
     this.name = name;
     this.length = trackLength(this.track);
     this.step = 0;
@@ -357,7 +385,7 @@ export class Music {
     if (rig && ctx) {
       // Silences notes already scheduled into the lookahead window.
       rig.bus.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
-      setTimeout(() => rig.bus.disconnect(), 400);
+      setTimeout(() => disposeRig(rig), 400);
     }
   }
 
@@ -399,6 +427,6 @@ export class Music {
     this.track = null;
     this.name = null;
     this.rig = null;
-    setTimeout(() => rig.bus.disconnect(), 4000);
+    setTimeout(() => disposeRig(rig), 4000);
   }
 }

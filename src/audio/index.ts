@@ -1,4 +1,5 @@
 import { AudioEngine } from './AudioEngine';
+import { calibrateLatency } from './Guitar';
 import { Music } from './Music';
 import { Sfx } from './Sfx';
 
@@ -69,6 +70,8 @@ export class AudioManager {
   async unlock(): Promise<void> {
     try {
       await this.engine.unlock();
+      const ctx = this.engine.ctx;
+      if (ctx) await calibrateLatency(ctx.sampleRate);
       if (this.engine.ready && this.pending) {
         const p = this.pending;
         this.pending = null;
