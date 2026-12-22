@@ -11,7 +11,7 @@ import { DirtRenderer } from './DirtRenderer';
 import { Particles } from './Particles';
 import { Labels, Popups, type SceneLabel } from './VoxelText';
 import { lambert, spriteMesh, unitBox } from './VoxelModel';
-import logoUrl from '../assets/logo.png';
+import { buildLogo } from './Logo';
 import { FLOWER_BIG, FLOWER_SMALL } from './models/sprites';
 import { EnemyView, HeroView, PickupView, PumpView, RockView, type View } from './Views';
 import { CowUfoView } from './CowUfoView';
@@ -327,25 +327,10 @@ export class Renderer implements Effects {
   }
 
   private buildLogo(): void {
-    const mat = new THREE.MeshBasicMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-    mesh.position.set(0, 3.55, 2.2);
-    mesh.frustumCulled = false;
+    // Close in front of the title dim, so its shadow lands on the dirt just behind it.
+    const mesh = buildLogo();
+    mesh.position.set(0, 3.55, 1.6);
     this.logo.add(mesh);
-
-    new THREE.TextureLoader().load(logoUrl, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-      mat.map = tex;
-      mat.needsUpdate = true;
-      const img = tex.image as { width: number; height: number };
-      const width = 9.4;
-      mesh.scale.set(width, width / (img.width / img.height), 1);
-    });
 
     const dim = new THREE.Mesh(
       new THREE.PlaneGeometry(80, 50),

@@ -18,6 +18,11 @@ const RAMP: Record<FluidKind, number> = { water: 1 / 480, magma: 1 / 720 };
 const RESCAN_TICKS = 20;
 const SKY_SY = (DIRT_TOP_ROW * CELL) / SUB;
 
+/** The fluid is drawn in square chunks of this many blocks, matching the dirt's pixel grain. */
+export const FLUID_CHUNK = 4;
+export const CHUNK_W = SW / FLUID_CHUNK;
+const CHUNK_H = SH / FLUID_CHUNK;
+
 /**
  * Water or magma forced up out of a hole and pushed along the tunnels like a
  * hose: the leading edge advances the same distance down every open branch
@@ -32,12 +37,13 @@ export class Flood {
   t = 0;
   /** Blocks filled since the renderer last looked. */
   readonly changed: number[] = [];
-  /** Every filled block, in fill order. */
-  readonly filled: number[] = [];
+  /** Chunks the fluid has reached, in the order it reached them. */
+  readonly chunks: number[] = [];
   /** Leading-edge steps taken; each step moves the edge one block. */
   steps = 0;
-  /** Step on which each block filled, so `steps - fillStep[i]` is its distance behind the edge. */
-  readonly fillStep = new Uint32Array(SW * SH);
+  /** Step on which each chunk first got fluid, so `steps - chunkStep[c]` is its distance behind the edge. */
+  readonly chunkStep = new Uint32Array(CHUNK_W * CHUNK_H);
+  private readonly chunkWet = new Uint8Array(CHUNK_W * CHUNK_H);
   /** Highest (smallest) block row the fluid has reached; SH while dry. */
   topSy = SH;
   /** Bumped whenever the fluid is drained. */
@@ -47,7 +53,7 @@ export class Flood {
   private front: number[] = [];
   private budget = 0;
 
-  constructor(private readonly dirt: DirtGrid) {}
+  constructor(readonly dirt: DirtGrid) {}
 
   reset(): void {
     this.fluid.fill(0);
@@ -57,9 +63,9 @@ export class Flood {
     this.active = false;
     this.t = 0;
     this.changed.length = 0;
-    this.filled.length = 0;
+    this.chunks.length = 0;
     this.steps = 0;
-    this.fillStep.fill(0);
+    this.chunkWet.fill(0);
     this.topSy = SH;
     this.version++;
   }
@@ -136,12 +142,16 @@ export class Flood {
 
   private fill(i: number): void {
     this.fluid[i] = 1;
-    this.fillStep[i] = this.steps;
     this.changed.push(i);
-    this.filled.push(i);
     const sy = Math.floor(i / SW);
     if (sy < this.topSy) this.topSy = sy;
     const sx = i % SW;
+    const c = Math.floor(sy / FLUID_CHUNK) * CHUNK_W + Math.floor(sx / FLUID_CHUNK);
+    if (this.chunkWet[c] === 0) {
+      this.chunkWet[c] = 1;
+      this.chunkStep[c] = this.steps;
+      this.chunks.push(c);
+    }
     if (sx > 0) this.enqueue(i - 1);
     if (sx < SW - 1) this.enqueue(i + 1);
     this.enqueue(i + SW);

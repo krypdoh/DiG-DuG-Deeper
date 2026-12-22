@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CELL, COLS, DIRT_TOP_ROW, ROWS, SUB, toWorldX, toWorldY } from '../core/constants';
 import { SH, SW } from '../world/DirtGrid';
-import type { Flood, FluidKind, HoleSpawn } from '../world/Flood';
+import { CHUNK_W, FLUID_CHUNK, type Flood, type FluidKind, type HoleSpawn } from '../world/Flood';
 
 const TOP_SY = (DIRT_TOP_ROW * CELL) / SUB;
 const DIRT_SH = SH - TOP_SY;
@@ -170,21 +170,32 @@ export class FloodView {
     if (this.shown) d.fill(0);
     this.shown = 0;
     const { dark, light } = PALETTE[flood.kind];
-    // The wave can only hold back blocks this close behind the leading edge.
+    const open = flood.dirt.open;
+    // The wave can only hold back chunks this close behind the leading edge.
     const reach = this.surge * WAVE[flood.kind].amp;
-    for (const i of flood.filled) {
-      const sx = i % SW;
-      const sy = Math.floor(i / SW);
-      if (sy < TOP_SY) continue;
-      const behind = flood.steps - flood.fillStep[i];
-      if (behind < reach && behind < this.ebb(flood, sx, sy, tick)) continue;
-      const k = Math.round(this.churn(flood.kind, sx, sy, tick) * (SHADES - 1)) / (SHADES - 1);
-      const o = ((sy - TOP_SY) * SW + sx) * 4;
-      d[o] = dark[0] + (light[0] - dark[0]) * k;
-      d[o + 1] = dark[1] + (light[1] - dark[1]) * k;
-      d[o + 2] = dark[2] + (light[2] - dark[2]) * k;
-      d[o + 3] = dark[3] + (light[3] - dark[3]) * k;
-      this.shown++;
+    // Whole chunks fill and shade together (over their open blocks), so the
+    // fluid has the same chunky pixel grain as the dirt.
+    for (const c of flood.chunks) {
+      const sx0 = (c % CHUNK_W) * FLUID_CHUNK;
+      const sy0 = Math.floor(c / CHUNK_W) * FLUID_CHUNK;
+      const behind = flood.steps - flood.chunkStep[c];
+      if (behind < reach && behind < this.ebb(flood, sx0, sy0, tick)) continue;
+      const k = Math.round(this.churn(flood.kind, sx0, sy0, tick) * (SHADES - 1)) / (SHADES - 1);
+      const r = dark[0] + (light[0] - dark[0]) * k;
+      const g = dark[1] + (light[1] - dark[1]) * k;
+      const b = dark[2] + (light[2] - dark[2]) * k;
+      const a = dark[3] + (light[3] - dark[3]) * k;
+      for (let sy = Math.max(sy0, TOP_SY); sy < sy0 + FLUID_CHUNK; sy++) {
+        for (let sx = sx0; sx < sx0 + FLUID_CHUNK; sx++) {
+          if (open[sy * SW + sx] !== 1) continue;
+          const o = ((sy - TOP_SY) * SW + sx) * 4;
+          d[o] = r;
+          d[o + 1] = g;
+          d[o + 2] = b;
+          d[o + 3] = a;
+          this.shown++;
+        }
+      }
     }
     this.upload();
   }
