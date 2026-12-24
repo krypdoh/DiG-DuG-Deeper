@@ -9,7 +9,8 @@ export const THIN_WALL = 4;
 /**
  * The diggable field at sub-cell resolution (SUB px blocks). The sky rows are
  * always open. A 16x16 box only digs/needs its inner area (MARGIN in from each
- * edge), so tunnels in neighbouring lanes stay separated by a thin dirt strip.
+ * edge), so tunnels in neighbouring lanes stay separated by a thin dirt strip
+ * that only opens where the digger walks across it, as in the arcade.
  * Renderers read `dirty` to know which blocks changed.
  */
 export class DirtGrid {
@@ -61,9 +62,7 @@ export class DirtGrid {
     if (n) {
       const c0 = Math.floor(x / CELL);
       const r0 = Math.floor(y / CELL);
-      const c1 = Math.floor((x + CELL - 1) / CELL);
-      const r1 = Math.floor((y + CELL - 1) / CELL);
-      for (let r = r0 - 1; r <= r1; r++) for (let c = c0 - 1; c <= c1; c++) this.clearQuad(c, r);
+      for (let r = r0; r <= r0 + 2; r++) for (let c = c0; c <= c0 + 2; c++) this.clearPost(c, r);
     }
     return n;
   }
@@ -76,33 +75,34 @@ export class DirtGrid {
     }
   }
 
-  /** Is the dug (inner) area of cell (c,r) fully open? */
-  private innerOpen(c: number, r: number): boolean {
-    if (c < 0 || c >= COLS || r < DIRT_TOP_ROW || r >= ROWS) return false;
-    const [sx0, sx1] = this.subRange(c * CELL);
-    const [sy0, sy1] = this.subRange(r * CELL);
-    for (let sy = sy0; sy <= sy1; sy++) {
-      for (let sx = sx0; sx <= sx1; sx++) if (this.open[sy * SW + sx] === 0) return false;
+  /** Is the 2*MARGIN thick wall crossing (px,py) open all the way through? */
+  private wallGone(px: number, py: number, horizontal: boolean): boolean {
+    for (let k = -MARGIN; k < MARGIN; k++) {
+      if (!(horizontal ? this.pointOpen(px, py + k) : this.pointOpen(px + k, py))) return false;
     }
     return true;
   }
 
   /**
-   * When the 2x2 cells with top-left (c,r) are all dug, remove the cross of
-   * thin walls between them so no posts or slivers are left behind.
+   * Thin walls between neighbouring tunnels stay until the digger walks
+   * through them, and they meet at small posts on cell corners. Once all four
+   * walls touching the post at grid corner (gc,gr) are gone, remove the post
+   * too so no lone dots are left in open ground.
    */
-  private clearQuad(c: number, r: number): void {
-    if (!this.innerOpen(c, r) || !this.innerOpen(c + 1, r) || !this.innerOpen(c, r + 1) || !this.innerOpen(c + 1, r + 1)) return;
-    const [ax0] = this.subRange(c * CELL);
-    const [, ax1] = this.subRange((c + 1) * CELL);
-    const [ay0] = this.subRange(r * CELL);
-    const [, ay1] = this.subRange((r + 1) * CELL);
-    const [, midX0] = this.subRange(c * CELL);
-    const [midX1] = this.subRange((c + 1) * CELL);
-    const [, midY0] = this.subRange(r * CELL);
-    const [midY1] = this.subRange((r + 1) * CELL);
-    for (let sy = ay0; sy <= ay1; sy++) for (let sx = midX0 + 1; sx < midX1; sx++) this.openSub(sx, sy);
-    for (let sy = midY0 + 1; sy < midY1; sy++) for (let sx = ax0; sx <= ax1; sx++) this.openSub(sx, sy);
+  private clearPost(gc: number, gr: number): void {
+    if (gc <= 0 || gc >= COLS || gr < DIRT_TOP_ROW || gr >= ROWS) return;
+    const x = gc * CELL;
+    const y = gr * CELL;
+    const h = CELL / 2;
+    if (
+      !this.wallGone(x - h, y, true) ||
+      !this.wallGone(x + h, y, true) ||
+      !this.wallGone(x, y - h, false) ||
+      !this.wallGone(x, y + h, false)
+    ) return;
+    for (let py = y - MARGIN; py < y + MARGIN; py++) {
+      for (let px = x - MARGIN; px < x + MARGIN; px++) this.openSub(Math.floor(px / SUB), Math.floor(py / SUB));
+    }
   }
 
   /**
